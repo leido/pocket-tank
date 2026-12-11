@@ -14,7 +14,7 @@ Nothing under upstream's tree is edited. The changes live here:
 | `patches/0002-zh-CN.patch`, `pt_i18n.h`, `i18n/` | the glass in Chinese: every line through `text_w` / `draw_text`, looked up in `pt_i18n_dict.h` (whole lines, and the lines made at run time with a number or a name in them), hanzi from a 12 px bitmap font. `PT_LANG=en` is the English |
 | `patches/0003-zh-name.patch` | fish named in Chinese: three characters at most, picked from a pool of common ones (a byte a character in the name), and a button that offers a made name |
 | `tools/` | the dmabuf probe, the sampler, the preview hooks |
-| `device/` | what the device itself runs: the user service, the desktop entry, the waybar button and the Win key's script |
+| `device/` | what the device itself runs: the user service, the desktop entry, and the Win key's script (the tank starts or stops on it) |
 | `build.sh` | `host`, `cross`, `probe`, `stage`, `deploy`, `tools`, `check` |
 
 ## Build
