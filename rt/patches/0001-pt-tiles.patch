@@ -1,0 +1,304 @@
+diff --git a/sim/bigheld_test.inc b/sim/bigheld_test.inc
+index 905fc49..893da94 100644
+--- a/sim/bigheld_test.inc
++++ b/sim/bigheld_test.inc
+@@ -67,7 +67,7 @@ static int selftest_bigheld(bool old) {
+     (void)system("rm -f /tmp/pocket-tank-selftest-bigheld.sav");
+     lh_shot_prefix = getenv("PT_BIGHELD_SHOT");
+     lh_old = old;
+-    for (int i = 0; i < 2; i++) { tl_fb[i] = calloc(TANK_W * TANK_H, 2); tl_dsi[i] = calloc(TANK_W * TANK_H, 2); }
++    for (int i = 0; i < 2; i++) { tl_fb[i] = calloc(TANK_W * TANK_H, 2); tl_dsi[i] = calloc(TANK_W * TANK_H, 2); } TL_T_RESET();
+     tl_ref = calloc(TANK_W * TANK_H, 2); tl_zref = calloc(TANK_W * TANK_H, 2);
+     static uint16_t scene[TANK_W * TANK_H];
+     render_set_scene_cache(scene); render_set_vignette_cache(vig_buf); render_set_card_cache(card_buf); render_set_modal_cache(give_buf, gift_buf); render_set_dirty_mask(dirty_buf);
+diff --git a/sim/linkpage_test.inc b/sim/linkpage_test.inc
+index 98881df..ae8691c 100644
+--- a/sim/linkpage_test.inc
++++ b/sim/linkpage_test.inc
+@@ -50,7 +50,7 @@ static int selftest_linkpage(bool old) {
+     (void)system("rm -f /tmp/pocket-tank-selftest-linkpage.sav");
+     lp_shot_prefix = getenv("PT_LINKPAGE_SHOT");
+     tl_link_old = old;
+-    for (int i = 0; i < 2; i++) { tl_fb[i] = calloc(TANK_W * TANK_H, 2); tl_dsi[i] = calloc(TANK_W * TANK_H, 2); }
++    for (int i = 0; i < 2; i++) { tl_fb[i] = calloc(TANK_W * TANK_H, 2); tl_dsi[i] = calloc(TANK_W * TANK_H, 2); } TL_T_RESET();
+     tl_ref = calloc(TANK_W * TANK_H, 2);
+     static uint16_t scene[TANK_W * TANK_H];
+     render_set_scene_cache(scene); render_set_vignette_cache(vig_buf); render_set_card_cache(card_buf); render_set_dirty_mask(dirty_buf);
+diff --git a/sim/main.c b/sim/main.c
+index 42549ab..8efe756 100644
+--- a/sim/main.c
++++ b/sim/main.c
+@@ -142,6 +142,9 @@ int jelly_sim_main(int argc, char **argv);
+ void jelly_sim_theme_frame(int theme, float seconds, int jet, uint16_t *out);   /* jelly_sim.c */
+ #include "jelly.h"   /* jelly_sim.c: THE JELLY TANK, -1 = not a jelly command */
+ #include "lib_thumbs.h"   /* (the piranha and minnow pictures: --jelly3-shot) */
++#ifdef PT_TILES
++#include "pt_tiles.h"   /* the Surface RT's port: a frame drawn into the compositor's buffer, only what changed (rt/) */
++#endif
+ void net_sim_advance(float dt);    /* net_port_sim.c: the pretend radio's clock */
+ bool net_sim_radio_on(void);
+ 
+@@ -4369,7 +4372,12 @@ static int selftest_tend(void) {
+ /* ---------- SDL ---------- */
+ #include <SDL3/SDL.h>
+ 
++#ifdef PT_TILES
++static uint16_t canvas_store[TANK_W * TANK_H];   /* a window of another shape draws it; else a frame buffer is the canvas (pt_t_begin) */
++static uint16_t *canvas_buf = canvas_store;
++#else
+ static uint16_t canvas_buf[TANK_W * TANK_H];
++#endif
+ static uint16_t scene_buf[TANK_W * TANK_H];
+ static uint8_t  vig_buf[TANK_W * TANK_H];     /* vignette LUT, as on the device */
+ static uint16_t card_buf[RENDER_CARD_W * RENDER_CARD_H];   /* stats card cache, as on the device */
+@@ -4587,22 +4595,81 @@ static void sim_present(void) {
+     SDL_RenderPresent(s_ren);
+ }
+ 
++#ifdef PT_TILES
++static void write_ppm(const char *path, const uint16_t *fb);
++#endif
++
++/* the frame's drawing (frame_cb's lower half, as it was): once into the frame, and - PT_TILES_CHECK=1 - a second
++   time, whole, for the frame to be held against (rt/pt_tiles.h) */
++static void frame_paint(uint32_t now) {
++    if (adv_up()) adv_render(canvas_buf, TANK_W);              /* the ADVANCED page (0.3.9.2) */
++    else if (setup_lab_black()) render_lab_page(&tank, canvas_buf, TANK_W, tank.clock);      /* THE FISH LAB's pages (0.4.3): a black page of their own */
++    else if (setup_evo_black()) render_evo_held(&tank, canvas_buf, TANK_W, tank.clock);      /* THE PARAGON'S REVEAL (0.4.3): its own page, held */
++    else if (setup_is_about()) render_keeper_about(&tank, canvas_buf, TANK_W, tank.clock);   /* MORE's pages (0.4.2): over the keeper page */
++    else if (milestones_view) render_milestones(&tank, canvas_buf, TANK_W);
++    else if (settings_view) {
++        render_gfx_settle(&tank, canvas_buf, TANK_W);          /* THE GRAPHICS PAGE's ONE MOMENT: a change made on it baked in behind the page (as the boards) */
++        render_settings(&tank, canvas_buf, TANK_W, sim_bright, audio_volume());
++    }
++    else if (updates_view) render_updates_page(canvas_buf, TANK_W);
++    else if (shop_view) render_shop(&tank, canvas_buf, TANK_W);
++    else {
++        render_tank(&tank, canvas_buf, TANK_W);
++        render_sd_toast(&tank, canvas_buf, TANK_W);      /* "+N" sand dollars, as they are earned */
++        if (ui_visible) {
++            draw_brain_dot();
++            {   static uint8_t gen; static bool seen;    /* a fish left: the card follows its fish (as the boards' touch port) */
++                if (seen && tank.roster_shift != gen && selected_fish >= 0 && selected_fish < N_FISH_MAX) {   /* (an arrival shifts nothing: R-seam F5) */
++                    int r = tank.removed_slot;
++                    if ((uint8_t)(gen + 1) != tank.roster_shift || r < 0 || selected_fish == r) selected_fish = -1; else if (selected_fish > r) selected_fish--;
++                }
++                gen = tank.roster_shift; seen = true; }
++            if (selected_fish >= 0)
++                render_stats_card(&tank, selected_fish, canvas_buf, TANK_W);
++            if (!battery_view) { render_tool_chip(&tank, selected_fish, canvas_buf, TANK_W); render_breed_card(&tank, canvas_buf, TANK_W); }   /* a tool in hand: the chip (2026-10-01); SELECTIVE BREEDING's card (0.4.2) */
++        }
++        if (battery_view) {                              /* the battery page (a click on the pill) */
++            bat_info_t bi;
++            battery_info(&sim_bat, clock_port_now_unix(), sim_bat_gauge(), 3500 + (int)(sim_bat_pct * 7), sim_bat_state, &bi);
++            render_battery_info(canvas_buf, TANK_W, &bi, tank.clock);
++        } else if (sim_pill_up()) render_battery(canvas_buf, TANK_W, sim_bat_gauge() / 100.0f, sim_bat_state, tank.clock);
++        const notice_t *nt = notice_current();
++        if (nt) render_notice(&tank, canvas_buf, TANK_W, nt->kind, nt->fish, nt->bit, 1.0f - nt->age / NOTICE_UP_S);
++        render_give_modal(&tank, canvas_buf, TANK_W);   /* the GIVE modal (0.4), as the boards draw it */
++    }
++    if (setup_active() && !setup_is_about() && !setup_lab_black() && !setup_evo_black()) render_setup(&tank, canvas_buf, TANK_W, tank.clock);
++    if (confirm_view) render_reset_prompt(canvas_buf, TANK_W, 1.0f - (SDL_GetTicks() - confirm_ms) / (float)CONFIRM_MS);   /* (0.4.2: the page of it that is up) */
++}
++
+ static void frame_cb(void) {
++#ifdef PT_TILES
++    if (s_canvas_flipped) { canvas_buf = pt_t_last_px ? pt_t_last_px : canvas_store; sim_flip_canvas(); }   /* (the glass turned: the buffer the frame before was drawn in) */
++#else
+     if (s_canvas_flipped) sim_flip_canvas();
++#endif
+     uint32_t now = SDL_GetTicks();
+     float dt = (now - last_ms) / 1000.0f;
+     last_ms = now;
+     if (dt > 0.1f) dt = 0.1f;                     /* window drag pause */
++#ifdef PT_TILES
++    render_frame_begin();                         /* (the device's, once a frame: as the tile test's) */
++    canvas_buf = pt_t_begin();                    /* a frame buffer, the scene back under its last frame's tiles */
++    if (!canvas_buf) canvas_buf = canvas_store;   /* (a window of another shape: the canvas of the simulator's own) */
++#endif
+     if (update_mode) {                            /* the tank is "rebooting": only the update pages run */
+         update_clock += dt;
+         net_sim_advance(dt); update_tick(dt);
+-        render_update(canvas_buf, TANK_W, update_clock);
++        frame_paint(now);
+         int o = update_outcome();
+         if (o) {
+             update_mode = false; net_port_off();
+             printf("update mode: %s (radio %s)\n", o == UPD_RESTART ? "installed - the device would restart into the new image now" : "back to the tank", net_sim_radio_on() ? "ON?!" : "off");
+             if (o == UPD_RESTART) notice_updated();   /* what the first boot of the new release shows */
+         }
++#ifdef PT_TILES
++        pt_t_changed(&tank, true);                /* the update pages cover the glass */
++        pt_t_end();
++#endif
+         sim_present();
+         return;
+     }
+@@ -4632,45 +4699,16 @@ static void frame_cb(void) {
+       if (rk >= 0 && render_critter_here(&tank, render_card_of_crit_name(rk))) { selected_fish = render_card_of_crit_name(rk);
+                      printf("critter card back up: %s\n", tank.crit_name[rk][0] ? tank.crit_name[rk] : "(no name)"); } }
+     sound_frame(now, dt);
+-    if (adv_up()) adv_render(canvas_buf, TANK_W);              /* the ADVANCED page (0.3.9.2) */
+-    else if (setup_lab_black()) render_lab_page(&tank, canvas_buf, TANK_W, tank.clock);      /* THE FISH LAB's pages (0.4.3): a black page of their own */
+-    else if (setup_evo_black()) render_evo_held(&tank, canvas_buf, TANK_W, tank.clock);      /* THE PARAGON'S REVEAL (0.4.3): its own page, held */
+-    else if (setup_is_about()) render_keeper_about(&tank, canvas_buf, TANK_W, tank.clock);   /* MORE's pages (0.4.2): over the keeper page */
+-    else if (milestones_view) render_milestones(&tank, canvas_buf, TANK_W);
+-    else if (settings_view) {
+-        render_gfx_settle(&tank, canvas_buf, TANK_W);          /* THE GRAPHICS PAGE's ONE MOMENT: a change made on it baked in behind the page (as the boards) */
+-        render_settings(&tank, canvas_buf, TANK_W, sim_bright, audio_volume());
+-    }
+-    else if (updates_view) render_updates_page(canvas_buf, TANK_W);
+-    else if (shop_view) render_shop(&tank, canvas_buf, TANK_W);
+-    else {
+-        render_tank(&tank, canvas_buf, TANK_W);
+-        render_sd_toast(&tank, canvas_buf, TANK_W);      /* "+N" sand dollars, as they are earned */
+-        if (ui_visible) {
+-            draw_brain_dot();
+-            {   static uint8_t gen; static bool seen;    /* a fish left: the card follows its fish (as the boards' touch port) */
+-                if (seen && tank.roster_shift != gen && selected_fish >= 0 && selected_fish < N_FISH_MAX) {   /* (an arrival shifts nothing: R-seam F5) */
+-                    int r = tank.removed_slot;
+-                    if ((uint8_t)(gen + 1) != tank.roster_shift || r < 0 || selected_fish == r) selected_fish = -1; else if (selected_fish > r) selected_fish--;
+-                }
+-                gen = tank.roster_shift; seen = true; }
+-            if (selected_fish >= 0)
+-                render_stats_card(&tank, selected_fish, canvas_buf, TANK_W);
+-            if (!battery_view) { render_tool_chip(&tank, selected_fish, canvas_buf, TANK_W); render_breed_card(&tank, canvas_buf, TANK_W); }   /* a tool in hand: the chip (2026-10-01); SELECTIVE BREEDING's card (0.4.2) */
+-        }
+-        if (battery_view) {                              /* the battery page (a click on the pill) */
+-            bat_info_t bi;
+-            battery_info(&sim_bat, clock_port_now_unix(), sim_bat_gauge(), 3500 + (int)(sim_bat_pct * 7), sim_bat_state, &bi);
+-            render_battery_info(canvas_buf, TANK_W, &bi, tank.clock);
+-        } else if (sim_pill_up()) render_battery(canvas_buf, TANK_W, sim_bat_gauge() / 100.0f, sim_bat_state, tank.clock);
+-        const notice_t *nt = notice_current();
+-        if (nt) render_notice(&tank, canvas_buf, TANK_W, nt->kind, nt->fish, nt->bit, 1.0f - nt->age / NOTICE_UP_S);
+-        render_give_modal(&tank, canvas_buf, TANK_W);   /* the GIVE modal (0.4), as the boards draw it */
+-    }
+-    if (setup_active() && !setup_is_about() && !setup_lab_black() && !setup_evo_black()) render_setup(&tank, canvas_buf, TANK_W, tank.clock);
+-    if (confirm_view) render_reset_prompt(canvas_buf, TANK_W, 1.0f - (SDL_GetTicks() - confirm_ms) / (float)CONFIRM_MS);   /* (0.4.2: the page of it that is up) */
++    frame_paint(now);
++#ifdef PT_TILES
++    pt_t_changed(&tank, PT_T_WHOLE());            /* what this frame drew, before another render begins the marks again */
++    if (getenv("PT_TILES_CHECK")) pt_t_check(frame_paint, write_ppm, now, &canvas_buf);
++#endif
+     round_mask();
+     if (sim_view_turned()) sim_flip_canvas();
++#ifdef PT_TILES
++    pt_t_end();
++#endif
+     sim_present();
+ }
+ 
+@@ -23604,7 +23642,11 @@ static int tl_frame(const char *what) {
+     notice_tick(&tank, dt, tank.ui_cover || setup_birth_due(&tank) || tl_lpage || tl_lcard);   /* (main.c: link mode's page and its cards hold the notices) */
+     if (tl_confirm) { tl_confirm_frac -= dt / 20; if (tl_confirm_frac < 0) tl_confirm_frac = 0; }
+     render_frame_begin();                         /* (main.c's: the keeper page keeps a frame only across frames that are counted) */
++#ifdef PT_TILES
++    uint16_t *fb = pt_t_begin();                 /* the Surface RT's path: one of the test's three buffers, the scene back under its last frame's tiles */
++#else
+     uint16_t *fb = tl_fb[tl_cur], *next = tl_fb[tl_cur ^ 1];
++#endif
+     const bool evo = setup_evo_black();           /* (main.c: the reveal held is a page - no tank drawn, nothing put back) */
+     bool page = tl_page != TL_PG_NONE || evo;
+     int sel = page ? -1 : tl_sel;
+@@ -23612,7 +23654,9 @@ static int tl_frame(const char *what) {
+                                                                                               render_tank of one moment draws differently then shows on the other side) */
+     extern void render_debug_boxes(bool save);
+     render_debug_boxes(true);                     /* (SWIM DEPTH's last-frame boxes: the same for the frame and its reference) */
++#ifndef PT_TILES
+     if (ref_first) { tl_draw(tl_ref, false); render_debug_boxes(false); if (!page && tl_fb_ep[tl_cur] != ~0u) render_fb_primed(fb, tl_fb_ep[tl_cur]); }
++#endif
+     tl_split_on(true);                            /* (--selftest-split: the frame under test drawn with the grass split, the reference on one core) */
+     {   struct timespec a, b; clock_gettime(CLOCK_MONOTONIC, &a);
+         tl_draw(fb, true);
+@@ -23624,6 +23668,11 @@ static int tl_frame(const char *what) {
+                                                                                                                            the 2x page drawn over the tank: main.c's p4_other) */
+         if (tl_link_old) over = over || tl_lpage || tl_lcard;   /* (the old rule: link_dev_page_up() in main.c's p4_other) */
+         if (tl_everything) over = over || page || sel >= 0 || setup_active() || tl_confirm || notice_current() || tank.tool != TOOL_HAND;   /* (the toast: no render_sd_toast_up on main - its tiles are the overlay's either way) */
++#ifdef PT_TILES
++        pt_t_changed(&tank, page || over);        /* the Surface RT's bookkeeping (rt/pt_tiles.h), under the same verdicts and the same glass check */
++        pt_t_end();
++    }
++#else
+         if (evo && !tl_everything) {              /* THE REVEAL KEPT AT 2X (main.c): its boxes alone, unless something is drawn over it */
+             const short *bx = NULL; const int bn = tl_confirm ? -1 : render_evo_changed(&bx);
+             p4_tiles_changed_page(bx, bn, tl_cur);
+@@ -23643,14 +23692,21 @@ static int tl_frame(const char *what) {
+     else if (scene) { p4_tiles_restore(next, scene, tl_fb_ep[tl_cur ^ 1] != ep, &tl_ops); tl_fb_ep[tl_cur ^ 1] = ep; render_fb_primed(next, ep); }
+     tl_src = fb; tl_on_glass ^= 1;                /* display_port_flush: into the buffer that is not on the glass, then it is */
+     p4_tiles_flush(tl_on_glass, false, &tl_ops);
++#endif
+     /* the reference: the same frame, whole, into a buffer nothing was ever put back into */
+     extern void render_debug_p4_dep_tiles(bool on);
+     extern void render_debug_page_whole(bool on);
+     extern void render_debug_dep_room(int px);
+     if (tl_probe >= 0) render_debug_dep_room(tl_probe);
+     if (!ref_first) { render_debug_boxes(false); render_debug_p4_dep_tiles(false); render_debug_page_whole(true); tl_draw(tl_ref, false); render_debug_page_whole(false); render_debug_p4_dep_tiles(true); }   /* (the reference: SWIM DEPTH's masks whole, and the keeper page whole - its kept frames left to the two buffers under test) */
++#ifndef PT_TILES
+     if (!page && scene) render_fb_primed(next, ep);       /* (the reference render spent the priming) */
++#endif
++#ifdef PT_TILES
++    const uint16_t *glass = fb;                  /* the frame buffer itself: the window commits it as it stands */
++#else
+     const uint16_t *glass = tl_dsi[tl_on_glass];
++#endif
+     int bad = 0, bx = -1, by = -1;
+     for (int i = 0; i < TANK_W * TANK_H; i++) if (glass[i] != tl_ref[i]) { if (!bad) { bx = i % TANK_W; by = i / TANK_W; } bad++; }
+     tl_frames++; tl_cur ^= 1;
+@@ -23683,7 +23739,7 @@ static int selftest_dep_room(void) {
+     setenv("POCKET_TANK_SAVE", "/tmp/pocket-tank-selftest-deproom.sav", 1);
+     (void)system("rm -f /tmp/pocket-tank-selftest-deproom.sav");
+     extern void render_debug_dep_room(int px);
+-    for (int i = 0; i < 2; i++) { tl_fb[i] = calloc(TANK_W * TANK_H, 2); tl_dsi[i] = calloc(TANK_W * TANK_H, 2); }
++    for (int i = 0; i < 2; i++) { tl_fb[i] = calloc(TANK_W * TANK_H, 2); tl_dsi[i] = calloc(TANK_W * TANK_H, 2); } TL_T_RESET();
+     tl_ref = calloc(TANK_W * TANK_H, 2);
+     static uint16_t scene[TANK_W * TANK_H];
+     render_set_scene_cache(scene); render_set_vignette_cache(vig_buf); render_set_card_cache(card_buf); render_set_dirty_mask(dirty_buf);
+@@ -23725,7 +23781,7 @@ static int selftest_split(bool thread) {
+     setenv("POCKET_TANK_SAVE", "/tmp/pocket-tank-selftest-split.sav", 1);
+     (void)system("rm -f /tmp/pocket-tank-selftest-split.sav");
+     tl_split = thread || getenv("PT_SPLIT_THREAD") ? 2 : 1;
+-    for (int i = 0; i < 2; i++) { tl_fb[i] = calloc(TANK_W * TANK_H, 2); tl_dsi[i] = calloc(TANK_W * TANK_H, 2); }
++    for (int i = 0; i < 2; i++) { tl_fb[i] = calloc(TANK_W * TANK_H, 2); tl_dsi[i] = calloc(TANK_W * TANK_H, 2); } TL_T_RESET();
+     tl_ref = calloc(TANK_W * TANK_H, 2);
+     static uint16_t scene[TANK_W * TANK_H];
+     render_set_scene_cache(scene); render_set_vignette_cache(vig_buf); render_set_card_cache(card_buf); render_set_dirty_mask(dirty_buf);
+@@ -23774,7 +23830,7 @@ static int selftest_tiles(bool everything) {
+     setenv("POCKET_TANK_SAVE", "/tmp/pocket-tank-selftest-tiles.sav", 1);
+     (void)system("rm -f /tmp/pocket-tank-selftest-tiles.sav");
+     tl_everything = everything;
+-    for (int i = 0; i < 2; i++) { tl_fb[i] = calloc(TANK_W * TANK_H, 2); tl_dsi[i] = calloc(TANK_W * TANK_H, 2); }
++    for (int i = 0; i < 2; i++) { tl_fb[i] = calloc(TANK_W * TANK_H, 2); tl_dsi[i] = calloc(TANK_W * TANK_H, 2); } TL_T_RESET();
+     tl_ref = calloc(TANK_W * TANK_H, 2);
+     static uint16_t scene[TANK_W * TANK_H];
+     render_set_scene_cache(scene); render_set_vignette_cache(vig_buf); render_set_card_cache(card_buf); render_set_dirty_mask(dirty_buf);
+@@ -23942,7 +23998,9 @@ static int selftest_tiles(bool everything) {
+     if (tl_page == TL_PG_SHOP) render_shop_leave(); render_gfx_page_show(false); tl_page = TL_PG_NONE;
+     { unsigned kept, redrawn, drift; render_overlay_stats(&kept, &redrawn, &drift);
+       if (drift) { printf("selftest-tiles: FAIL - %u tiles were signed differently by a page's dry pass and its draw: a page's drawing moved something\n", drift); return 1; } }
++#ifndef PT_TILES                                 /* (the Surface RT's path turns nothing: every buffer is drawn in) */
+     if (!everything && s_spared < 20000) { printf("selftest-tiles: FAIL - only %u tiles spared their turn in %d frames: THE SPARED TURN is not being taken\n", s_spared, tl_frames); return 1; }
++#endif
+     printf("selftest-tiles: OK - %d frames, the glass the frame's own pixel for pixel through every overlay coming, moving and leaving%s; %u tiles turned, %u spared\n",
+            tl_frames, everything ? " (the OLD rule: everything under any overlay)" : "", s_turned, s_spared);
+     return 0;
+@@ -26795,6 +26853,9 @@ int main(int argc, char **argv) {
+         }
+     llm_available = advisor_llm_init("../model/out/model_q4.bin",
+                                      "../model/out/tokenizer.bin");
++#ifdef PT_TILES
++    { const char *b = getenv("PT_LLM"); if (b && llm_available) llm_active = true; }   /* (the Surface RT's tank: start with the LLM brain, where a finger cannot reach the L key) */
++#endif
+     printf(llm_available
+            ? "LLM advisor loaded (press L to toggle rule/LLM brain)\n"
+            : "model.bin/tokenizer.bin not found; rule brain only\n");
+@@ -26831,6 +26892,10 @@ int main(int argc, char **argv) {
+     render_set_vignette_cache(vig_buf);
+     render_set_card_cache(card_buf); render_set_modal_cache(give_buf, gift_buf);
+     render_set_dirty_mask(dirty_buf);
++#ifdef PT_TILES
++    { static uint32_t on; render_set_touched_mask(&on); }   /* marking on: the big screens' changed tiles, as the Tab5's (render.c THE BIG SCREENS' TOUCHED TILES) */
++    pt_t_reset(&pt_win_t_bufs, NULL);                          /* the frames are drawn into the window's buffers (rt/pt_win.c) */
++#endif
+ 
+     last_ms = SDL_GetTicks();
+ 

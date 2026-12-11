@@ -1,0 +1,10 @@
+#!/bin/sh
+# zig cc for the Surface RT: a Cortex-A9 with its NEON and VFPv3, hard float, against Alpine edge
+# armv7's libraries in ../sysroot (the device's own musl among them: -dynamic -pie links its libc.so;
+# without those zig would build its bundled musl in). zig's bundled musl headers stand for libc's,
+# the sysroot's come after them. The build's one compiler, inside the srt-ptank-build container.
+ROOT=/work/pocket-tank
+PIE="-dynamic -pie"
+case " $* " in *" -shared "*) PIE="" ;; esac     # a library (the sampler) is not an executable
+exec zig cc -target arm-linux-musleabihf -mcpu=cortex_a9 \
+     -idirafter $ROOT/sysroot/usr/include -L$ROOT/sysroot/usr/lib $PIE "$@"
