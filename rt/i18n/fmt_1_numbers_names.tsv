@@ -1,0 +1,146 @@
+%.1f INCHES	%.1f 英寸
+%d CM	%d 厘米
+%d DAY%s	%d 天
+%d DAY%s WITH YOU	陪你 %d 天
+%d DAYS OLD	%d 天大
+%d HITCH%s	搭车 %d 次
+%d HOUR%s	%d 小时
+%d MAH	%d 毫安时
+%d MORE PELLET%s	还差 %d 粒饲料
+%d NETWORK%s SAVED	已存 %d 个网络
+%d OF %d	%d / %d
+%d OF %d COLLECTED	已收集 %d / %d
+%d OF %d DONE	已完成 %d / %d
+%d OF %d FISH SO FAR	已有 %d / %d 条鱼
+%d OF %d SO FAR	目前 %d / %d
+%d PELLET%s EATEN	吃过 %d 粒饲料
+%d PELLET%s SNAPPED	抢到 %d 粒饲料
+%d SHRIMP	%d 只虾
+%d SPOT%s	%d 个斑点
+%d TIMES IN ALL	一共 %d 次
+%d%% COVERED NOW	现在已覆盖 %d%%
+%d%% THERE	已到 %d%%
+%d, %d FROM YOU	%d，其中你喂了 %d
+%d.%02d V	%d.%02d V
+%d.%d KM	%d.%d 千米
+%d.%d M	%d.%d 米
+%s  SAME AS ITS BODY	%s 和身体一样
+%s - %s	%s - %s
+%s AGO	%s前
+%s AND %s	%s 和 %s
+%s CAME BACK	%s回来了
+%s CAN'T COME IN YET	%s还不能进来
+%s CAN'T LIVE HERE	%s不能住在这里
+%s FOR %s	用%s换%s
+%s GOES, %s COMES	%s走，%s来
+%s IS %s	%s是%s
+%s IS BEING GIVEN	%s正在被送出
+%s IS READY TO EVOLVE	%s可以进化了
+%s IS STILL YOURS	%s还是你的
+%s IS THEIRS NOW	%s现在是对方的了
+%s IS VISITING	%s在做客
+%s IS WAITING	%s在等待
+%s IS YOURS	%s是你的了
+%s THEME	%s主题
+%s VERSION	%s版
+%s WAITS	%s在等待
+%s WAITS IN THE BOWL	%s在旅行缸里等着
+%s WAITS ON THE SHELF	%s在展柜里等着
+%s WILL BE OFFERED	%s将被送出
+%s WILL WEAR IT	%s会装上它
+%s YOUR %s	%s你的%s
+%s'S PERSONALITY	%s的性格
+%s: HOW	%s：方法
+%s\n%s	%s\n%s
+%u DAYS AGO	%u 天前
+%u FRY HERE	这里有 %u 条鱼苗
+%u H %u MIN	%u 小时 %u 分钟
+%u MIN	%u 分钟
+%u S	%u 秒
+%u VISIT%s	拜访 %u 次
++%d	+%d
++%d  %d ALGAE COLONIES	+%d  每 %d 群水藻
++%d  %d CM OF GRASS CUT	+%d  每 %d 厘米水草
++%d  A FISH FULLY TRUSTS	一条鱼完全信任你 +%d
++%d  A NEW FRY IS BORN	一条新鱼苗出生 +%d
++%d  EACH FISH YOU FEED	每喂一条鱼 +%d
++%d  THE SEAHORSE SNACKS	海马吃到一次 +%d
++%d FOR ITS %s	+%d，换它的%s
++%d FOR ITS %s,	+%d，换它的%s，
++%d FOR ITS PIECES	折成零件 +%d
++%d OK?	+%d，行吗？
++%d.%d TRUST PASSED ON	传下 %d.%d 点信任
++%d/%d  THE CRAB DIGS ONE UP	螃蟹挖到一个 +%d/%d
++%d/%d/%d  A FISH GROWS UP	一条鱼长大 +%d/%d/%d
+ABOUT %s LEFT	大约还剩 %s
+AND %s	和%s
+AND %s TO COME HOME	%s回家后
+ARRIVES IN %d MIN	约 %d 分钟后到
+ASKING %s	正在问%s
+BEHIND %s%s	在%s%s后面
+BORN TO %s AND %s	%s和%s的孩子
+CHARGES AT %d MA	以 %d 毫安充电
+COLORS FOR %s	%s的配色
+FROM %s,	来自%s，
+FULL IN ABOUT %s	约 %s后充满
+GIVE %s TO	把%s送给
+GIVE %s?	把%s送出去？
+GIVEN TO %s	已送给%s
+GOT %d SAND DOLLARS	得到 %d 个沙币
+GROWING  %d%%	成长中 %d%%
+HERE %d MIN	来了 %d 分钟
+HOLDING %s	拿着%s
+IN FRONT OF %s%s	在%s%s前面
+INTERESTED IN %s	对%s感兴趣
+IS NOW %s %s	现在是%s%s
+IT TAKES ABOUT %d MINUTES	大约需要 %d 分钟
+KEEP THE %s?	留下这个%s？
+LOWEST NOW %d.%d	现在是 %d.%d
+MOVE %s	移动%s
+MY BATTERY IS %d MAH	我的电池是 %d 毫安时
+NEW FRY IN %d H	约 %d 小时后出新鱼苗
+NEW FRY IN %d MIN	约 %d 分钟后出新鱼苗
+NO MORE THAN %d%%	不超过 %d%%
+NOW %d MAH	现在 %d 毫安时
+OF AT LEAST %d OUT OF 10	至少 %d / 10
+PAGE %d	第 %d 页
+PAGE %d OF %d	第 %d / %d 页
+PARAGON - %s	典范 - %s
+PLACE THE %s	摆放%s
+PUT %s	放入%s
+SENDING %d SAND DOLLARS	送出 %d 个沙币
+SENT %d SAND DOLLARS	已送出 %d 个沙币
+SET %d MAH	设为 %d 毫安时
+SHELVED %d DAY%s	收起 %d 天
+SOMETHING NEW: %s	新东西：%s
+SOMETHING NEW: %s FINS	新东西：%s鱼鳍
+SOMETHING NEW: A %s BODY	新东西：%s身体
+STANDARD - CHARGES AT %d MA	标准 - 以 %d 毫安充电
+SWAP %s?	换入%s？
+TALLEST BED %d%% THERE	最高的草床已到 %d%%
+TAP AGAIN TO SELL FOR %d	再点一下卖出，得 %d
+TAP THE CROSS  %d OF %d	点十字 %d / %d
+THE %s	%s
+THE %s TANK	%s鱼缸
+THE BATTERY IS AT %d%%	电池电量 %d%%
+THE BOWL HAS %s	旅行缸里有%s
+THE OLD ONE COMES BACK IN %d	旧的 %d 秒后回来
+THE TANK WILL CHARGE AT %d MA.	鱼缸将以 %d 毫安充电。
+THEIR FRY ONCE %s GROWS UP	对方的鱼苗%s长大后
+THEY PICKED %s	它们选了%s
+THIS IS THE %s	这是%s
+THIS TANK AND ITS %s	这个鱼缸和它的%s
+V%s %s  BUILD %s	V%s %s  构建 %s
+VERSION %s	版本 %s
+VERSION %s %s	版本 %s %s
+WAITING FOR %s	等待%s
+WAITING FOR %s TO GROW UP	等%s长大
+WORTH %d SAND DOLLARS	值 %d 个沙币
+YOU HAVE ONLY %d	你只有 %d
+YOU WILL HAVE %d LEFT	还会剩 %d
+YOUR %d CAME BACK	你的 %d回来了
+YOUR TANK IS NOW V%s	你的鱼缸现在是 V%s
+~%s	约%s
+TAP THE CROSS  %d OF 9	点十字 %d / 9
+VERSION %s %s, %.1f MB	版本 %s %s，%.1f MB
+%s %s	%s %s

@@ -1,0 +1,41 @@
+diff --git a/common/render.c b/common/render.c
+index 545d729..8542378 100644
+--- a/common/render.c
++++ b/common/render.c
+@@ -12678,11 +12678,33 @@ static const uint8_t *glyph(char ch) {
+     const char *p = ch ? strchr(FONT_CHARS, ch) : NULL;
+     return p ? FONT5X7[p - FONT_CHARS] : NULL;
+ }
+-static int text_w(const char *s, int scale) { int n = (int)strlen(s); return n ? n * 6 * scale - scale : 0; }
++/* the Surface RT's tank draws its lines in Chinese (rt/pt_i18n.h): the line's width is its glyphs', here and in draw_text */
++#include "pt_i18n.h"
++static int text_w(const char *s, int scale) { return pt_i18n_w(s, scale); }
+ static void draw_text(ctx_t *c, int x, int y, int scale, uint32_t rgb, const char *s) {
+     src_t col = src_color(rgb, c->dim);
+-    for (; *s; s++, x += 6 * scale) {
+-        const uint8_t *g = glyph(*s);
++    s = pt_i18n_tr(s);
++    for (; *s; x += 6 * scale) {
++        unsigned cp; const int n = pt_i18n_next(s, &cp); s += n;
++        const uint16_t *han = n > 1 ? pt_i18n_han(cp) : NULL;
++        if (han) {                                  /* a hanzi: its 12 x 12 bitmap at 6 x scale (the whole pixels of its own, at 2x and 4x), 2 cells wide, set down the line's middle */
++            const int S = 6 * scale;
++            y += scale / 2;
++            for (int yy = 0; yy < S; yy++) {
++                const uint16_t row = han[yy * 12 / S];
++                for (int u = 0; u < S; ) {
++                    if (!(row >> (11 - u * 12 / S) & 1)) { u++; continue; }
++                    int u1 = u; while (u1 + 1 < S && (row >> (11 - (u1 + 1) * 12 / S) & 1)) u1++;
++                    span(c, x + u, x + u1, y + yy, &col, 255);
++                    u = u1 + 1;
++                }
++            }
++            y -= scale / 2;
++            x += 2 * scale;                         /* 8 cells the hanzi's, 6 here and 2 more at the loop's end */
++            continue;
++        }
++        if (n > 1) { x -= 6 * scale; continue; }    /* (a multibyte character the font has not: no cell) */
++        const uint8_t *g = glyph((char)cp);
+         if (!g) continue;
+         for (int r = 0; r < 7; r++)
+ #ifdef TANK_P4
