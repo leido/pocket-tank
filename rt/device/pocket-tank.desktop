@@ -2,7 +2,7 @@
 Type=Application
 Name=pocket-tank
 Comment=the fish tank
-Exec=sh -c 'exec ~/.local/bin/pocket-tank-toggle'
+Exec=sh -c 'exec ~/.local/bin/win-key'
 Icon=applications-games
 Terminal=false
 Categories=Game;
