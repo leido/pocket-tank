@@ -1,0 +1,12 @@
+[Unit]
+Description=pocket-tank (Surface RT)
+# start on demand: systemctl --user start pocket-tank ; stop (saves first): systemctl --user stop pocket-tank
+
+[Service]
+ExecStart=/opt/pocket-tank/bin/pocket-tank
+Environment=WAYLAND_DISPLAY=wayland-1
+Restart=no
+TimeoutStopSec=10
+
+[Install]
+WantedBy=graphical-session.target

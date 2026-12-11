@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=pocket-tank
+Comment=the fish tank
+Exec=sh -c 'exec ~/.local/bin/pocket-tank-toggle'
+Icon=applications-games
+Terminal=false
+Categories=Game;

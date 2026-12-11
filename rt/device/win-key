@@ -1,0 +1,6 @@
+#!/bin/sh
+# Win 键：鱼缸在跑就存档退出、回桌面；否则沿用原来的面板切换
+if XDG_RUNTIME_DIR=/run/user/10000 systemctl --user is-active pocket-tank >/dev/null 2>&1; then
+	exec XDG_RUNTIME_DIR=/run/user/10000 systemctl --user stop pocket-tank
+fi
+exec pkill -USR1 -f "kiosk[.]py"
