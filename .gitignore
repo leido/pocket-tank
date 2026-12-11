@@ -39,3 +39,7 @@ tools/boards.local.sh
 sim/build-square/
 sim/fishsim-square
 sim/build-arm*/
+
+# the Surface RT port builds here (rt/build.sh)
+/build/
+/sysroot/

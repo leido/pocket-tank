@@ -24,12 +24,16 @@ COMMIT=$(cat rt/UPSTREAM_COMMIT)
 CROSS_FLAGS='-D_POSIX_C_SOURCE=200809L -Wno-date-time -Wno-error=date-time'   # clock_gettime and its kin under -std=c11; zig cc calls __DATE__ an error
 
 # ---- the tree: upstream at COMMIT, the patches on it ----
+# The repository that holds upstream's history: the upstream/ clone beside rt/ (the working copy), or this repository
+# itself (a fork's: rt/ sits in its tree, on its own branch)
+REPO=$PT/upstream
+[ -e "$REPO/.git" ] || REPO=$PT
 tree() {   # $1 = host | armv7
     src=build/$1-src
     if [ "$(git -C "$src" rev-parse HEAD 2>/dev/null)" != "$COMMIT" ]; then
         rm -rf "$src"
-        git -C upstream worktree prune
-        git -C upstream worktree add --detach "../$src" "$COMMIT" >/dev/null
+        git -C "$REPO" worktree prune
+        git -C "$REPO" worktree add --detach "$PT/$src" "$COMMIT" >/dev/null
     fi
     git -C "$src" checkout -q -- . 2>/dev/null || true
     git -C "$src" clean -qfd -e 'build*' -e 'fishsim*' -e .zig-cache || true
