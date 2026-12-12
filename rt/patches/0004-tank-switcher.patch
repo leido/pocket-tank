@@ -1,0 +1,662 @@
+diff --git a/sim/main.c b/sim/main.c
+index 8efe756..7e01cbe 100644
+--- a/sim/main.c
++++ b/sim/main.c
+@@ -143,6 +143,7 @@ void jelly_sim_theme_frame(int theme, float seconds, int jet, uint16_t *out);
+ #include "jelly.h"   /* jelly_sim.c: THE JELLY TANK, -1 = not a jelly command */
+ #include "lib_thumbs.h"   /* (the piranha and minnow pictures: --jelly3-shot) */
+ #ifdef PT_TILES
++#include "lib_thumbs.h"              /* THE LIBRARY's pictures of the piranha tank and the minnows (baked) */
+ #include "pt_tiles.h"   /* the Surface RT's port: a frame drawn into the compositor's buffer, only what changed (rt/) */
+ #endif
+ void net_sim_advance(float dt);    /* net_port_sim.c: the pretend radio's clock */
+@@ -4391,6 +4392,11 @@ static uint32_t last_ms;
+ static bool llm_available = false;
+ static bool llm_active = false;
+ static int  selected_fish = -1;      /* click a fish for its stat card */
++/* the Surface RT's tank draws in Chinese (rt/pt_i18n.h): a line the page wraps word by word is passed whole, in both */
++static const char *pt_line(const char *en, const char *zh) { const char *l = getenv("PT_LANG"); return l && !strcmp(l, "en") ? en : zh; }
++#define PT_LINE(en, zh) pt_line(en, zh)
++/* the shelf was read at boot (PT_SWITCHER=0: asleep, and MY TANKS answers nothing, as the window never did) */
++static bool g_switcher;
+ /* the live tank's own gestures from the finger, as the boards' touch port has them: a stroke wipes / cuts, a still 0.7 s
+    hold on a piece opens its page (not with a tool in hand, 2026-09-24), a 0.3 s hold calls the fish. None while a page or a
+    prompt has the glass (`page`), nor under a card over the tank - the GIVE modal, a gift offered to us (the 11-02 evening
+@@ -4601,11 +4607,353 @@ static void write_ppm(const char *path, const uint16_t *fb);
+ 
+ /* the frame's drawing (frame_cb's lower half, as it was): once into the frame, and - PT_TILES_CHECK=1 - a second
+    time, whole, for the frame to be held against (rt/pt_tiles.h) */
++
++/* ---- MY TANKS, THE LIBRARY and the VISITORS page, in the window (the Surface RT's port, rt/README.md) ----
++ * The pages, the shelf and the swap are common code; what the window lacked is what firmware/main/main.c does around
++ * them. As there on the big screens (TANK_P4): the page is drawn once and copied each frame (the wood's grain is per
++ * pixel), the card is the right pane, SWAP IN saves, moves the tanks and restarts the program. The touch lock is the
++ * boards' own (a padlock with no touch to lock here: nothing). PT_SWITCHER=0 at boot leaves the shelf asleep. */
++#include <errno.h>
++#include <unistd.h>
++static bool shelf_view;                        /* MY TANKS is up (pt_tiles.h's PT_T_WHOLE reads it) */
++static bool s_shelf_want;                      /* it opens on the next frame: the tank's snapshot first */
++static bool coll_view;                         /* the VISITORS page is up */
++static int  s_sh_page, s_sh_card = -1;         /* the page shown; the tank whose card is up (-1 none, SH_CARD_GLASS the tank on the glass) */
++#define SH_CARD_GLASS (-10)
++static bool s_sh_lib;                          /* THE LIBRARY instead of the shelves */
++static int  s_lib_pg;                          /* its page (0: the fish tank and the jelly tank, 1: the piranhas and the minnows) */
++static bool s_sh_note; static const char *s_note_name;   /* a locked row's note, and whose */
++static bool s_sh_ren; static shelf_rename_t s_shr; static const uint16_t *s_shr_thumb;
++static bool s_sh_rm; static int s_rm_refund, s_rm_n[3]; static float s_rm_hold;
++static uint32_t s_rm_t0; static bool s_rm_down; static int s_rm_press;
++static open_wait_t s_lib_wait, s_card_wait, s_rm_wait;
++static int s_swap_i = -1; static uint32_t s_swap_t0; static bool s_swap_go;
++static bool s_sh_moving; static int s_mv_pos;
++static uint32_t s_hold_t0; static float s_hold_x, s_hold_y; static bool s_hold_down;
++static bool s_shelf_from_ms;                   /* opened from the keeper page: closing it goes back there */
++static uint16_t *s_shelf_page; static bool s_shelf_baked;
++static uint16_t *s_sh_thumbs, *s_shelf_thumb;
++static uint32_t sim_entropy(void);
++static char **s_exec_argv;
++static void sim_collection_close(void);
++
++static int sh_pages(void) {
++    int top = shelf_now()->pos;
++    for (int i = 0; i < shelf_count(); i++) if (shelf_get(i)->pos > top) top = shelf_get(i)->pos;
++    int p = (top + 2 + 7) / 8;
++    return p > SHELF_POS_MAX / 8 ? SHELF_POS_MAX / 8 : p;
++}
++static int sh_price(void) { return shelf_count_type(0) > 0 ? SHELF_NEW_PRICE : 0; }   /* the first of a kind free, another 300 */
++static const shelf_tank_t *sh_card_tank(void) { return s_sh_card == SH_CARD_GLASS ? shelf_now() : shelf_get(s_sh_card); }
++static int sh_card_index(void) { return s_sh_card == SH_CARD_GLASS ? -1 : s_sh_card; }   /* (shelf_rename's: -1 = the tank on the glass) */
++static void sh_mem_free(void) {
++    free(s_shelf_page); s_shelf_page = NULL; free(s_sh_thumbs); s_sh_thumbs = NULL; free(s_shelf_thumb); s_shelf_thumb = NULL;
++    render_shelf_free(); s_shelf_baked = false;
++}
++static void sim_shelf_close(void) {
++    sh_mem_free();
++    s_sh_card = -1; s_sh_lib = false; s_sh_ren = false; s_sh_rm = false; s_sh_moving = false; s_sh_note = false; s_note_name = NULL;
++    s_swap_i = -1; s_swap_go = false; shelf_view = false; s_shelf_want = false;
++    if (s_shelf_from_ms) { s_shelf_from_ms = false; milestones_view = true; }   /* back to the keeper page it came from */
++}
++static void sim_shelf_open(bool from_keeper) {
++    if (!g_switcher || shelf_view || s_shelf_want) return;
++    if (setup_active() || confirm_view) return;       /* not over a naming / placement page or the reset prompt */
++    if (shop_view) { shop_view = false; render_shop_leave(); }
++    if (settings_view) { settings_view = false; render_settings_home(); }
++    milestones_view = false; selected_fish = -1; battery_view = false; sim_collection_close();
++    s_shelf_want = true; s_sh_page = shelf_now()->pos / 8; s_sh_card = SH_CARD_GLASS; s_sh_lib = false; s_shelf_from_ms = from_keeper;
++    s_sh_ren = s_sh_rm = s_sh_moving = s_sh_note = false; s_lib_pg = 0; s_swap_i = -1; s_swap_go = false; s_shelf_baked = false;
++    printf("MY TANKS: opened (%d on the shelf)\n", shelf_count());
++}
++static void sim_collection_open(void) {
++    if (shelf_view || s_shelf_want) return;
++    if (shop_view) { shop_view = false; render_shop_leave(); }
++    if (settings_view) { settings_view = false; render_settings_home(); }
++    milestones_view = false; selected_fish = -1; battery_view = false;
++    render_collection_leave(); coll_view = true;
++    printf("VISITORS: opened (%d collected)\n", collection_count());
++}
++static void sim_collection_close(void) { if (coll_view) { coll_view = false; render_collection_leave(); } }
++/* the tank on the glass, as the NOW slot shows it: the bare tank frame it opened on, made small */
++static void sim_shelf_snapshot(const uint16_t *frame) {
++    int tw, th; render_shelf_thumb_size(&tw, &th);
++    if (!s_shelf_thumb) s_shelf_thumb = malloc((size_t)tw * th * 2);
++    if (s_shelf_thumb) render_shelf_thumb(frame, s_shelf_thumb);
++    s_shelf_want = false; shelf_view = true; s_shelf_baked = false;
++}
++static void sim_shelf_render(uint16_t *fb) {
++    int tw, th; render_shelf_thumb_size(&tw, &th);
++    float swap_t = s_swap_i >= 0 ? (SDL_GetTicks() - s_swap_t0) / 1000.0f : -1;
++    if (swap_t >= 0) { s_shelf_baked = false; render_shelf_card_swapping(swap_t); }   /* (the card again: its button pulses) */
++    if (!s_shelf_page) s_shelf_page = malloc((size_t)TANK_W * TANK_H * 2);
++    if (!s_sh_thumbs) s_sh_thumbs = malloc((size_t)tw * th * 2 * 8);
++    if (!s_shelf_page || !s_sh_thumbs) return;
++    if (!s_shelf_baked) {
++        if (s_sh_lib) {
++            render_library_set_page(s_lib_pg + 1, 2);
++            if (s_lib_pg == 1) {                         /* THE PIRANHA TANK and THE MINNOWS: not on this glass (0.4.4, the big screens) */
++                uint16_t *pt = s_sh_thumbs, *mt = s_sh_thumbs + (size_t)tw * th;
++                const bool pic_p = lib_thumb(LIB_THUMB_PIRANHA, pt, tw, th), pic_m = lib_thumb(LIB_THUMB_MINNOWS, mt, tw, th);
++                library_row_t r[2] = {
++                    { "PIRANHAS", PT_LINE("A HUNGRY SHOAL IN DARK WATER. TAP TO DROP MEAT.", "暗水里饥饿的鱼群，点一下投肉。"), pic_p ? pt : NULL, true, false, 0, false, true },
++                    { "MINNOWS", PT_LINE("HUNDREDS OF TINY FISH MOVING AS ONE. TAP, DRAG OR FEED.", "上百条小鱼同游，点、拖或喂食。"), pic_m ? mt : NULL, true, false, 0, false, true } };
++                render_library(s_shelf_page, TANK_W, r, 2, (int)tank.sd_balance, "MORE KINDS OF TANK ARE COMING");
++            } else {
++                library_row_t r[2] = {                   /* the fish tank (NEW TANK), and THE JELLY TANK: shown, not open here */
++                    { "FISH TANK", PT_LINE("FISH THAT THINK FOR THEMSELVES. FEED THEM, TEND THE TANK, WATCH THEM GROW.", "每条鱼都有自己的想法。喂它们，看它们长大。"),
++                      s_shelf_thumb, false, true, sh_price(), false, false },
++                    { "JELLY TANK", PT_LINE("GLOWING JELLIES DRIFTING IN THE DARK. NOTHING TO DO BUT WATCH.", "黑暗中飘着发光的水母，静静看着就好。"),
++                      NULL, true, false, 0, false, true } };
++                render_library(s_shelf_page, TANK_W, r, 2, (int)tank.sd_balance, "MORE KINDS OF TANK ARE COMING");
++            }
++            if (s_sh_note) { render_library_note_name(s_note_name); render_library_note(s_shelf_page, TANK_W); render_library_note_name(NULL); }
++        } else {
++            shelf_slot_t sl[8]; const uint16_t *card_thumb = NULL;
++            for (int j = 0; j < 8; j++) {
++                int pos = s_sh_page * 8 + j, at = shelf_at_pos(pos);
++                if (at == -1) sl[j] = (shelf_slot_t){ SHELF_NOW, shelf_now()->name, SHELF_TYPE_EXPERIMENTAL(shelf_now()->type), s_shelf_thumb };
++                else if (at < 0) sl[j] = (shelf_slot_t){ SHELF_EMPTY, "", false, NULL };
++                else {
++                    const shelf_tank_t *t = shelf_get(at);
++                    uint16_t *buf = s_sh_thumbs + (size_t)j * tw * th;
++                    sl[j] = (shelf_slot_t){ t->time_mode == SHELF_TIME_PAUSED ? SHELF_PAUSED : SHELF_DORMANT, t->name, SHELF_TYPE_EXPERIMENTAL(t->type),
++                                            shelf_thumb(at, buf, (size_t)tw * th) ? buf : NULL };
++                    if (at == s_sh_card) card_thumb = sl[j].thumb;
++                }
++            }
++            render_shelf_set_touch_lock(false);
++            if (s_sh_moving) {                           /* MOVE: the tank in hand lifted, if it is on this page */
++                int at = shelf_at_pos(s_mv_pos); const shelf_tank_t *mt = at == -1 ? shelf_now() : shelf_get(at);
++                render_shelf_set_move(true, s_mv_pos / 8 == s_sh_page ? s_mv_pos % 8 : -1, mt ? mt->name : "");
++            } else render_shelf_set_move(false, -1, NULL);
++            {   int sel = -1;                            /* the place whose card is open wears a frame */
++                for (int j = 0; j < 8; j++) { int at = shelf_at_pos(s_sh_page * 8 + j); if ((at == -1 && s_sh_card == SH_CARD_GLASS) || (at >= 0 && at == s_sh_card)) sel = j; }
++                render_big_shelf_state(sel, shelf_now()->type == SHELF_TYPE_FISH); }
++            render_shelf(s_shelf_page, TANK_W, sl, s_sh_page + 1, sh_pages());
++            const shelf_tank_t *t = sh_card_tank();
++            render_shelf_set_jelly(NULL); render_shelf_set_xt(NULL);
++            if (s_sh_card == SH_CARD_GLASS) card_thumb = s_shelf_thumb;
++            if (t && s_sh_ren) { s_shr_thumb = card_thumb; render_shelf_rename(s_shelf_page, TANK_W, NULL, &s_shr, 1, 0); }   /* (the backdrop; the keyboard each frame) */
++            else if (t && s_sh_rm) { s_shr_thumb = card_thumb; render_shelf_remove(s_shelf_page, TANK_W, NULL, 0, NULL, 0, 1); }   /* (REMOVE: the backdrop) */
++            else if (t && s_sh_card == SH_CARD_GLASS) {  /* the tank on the glass: its name, RENAME */
++                shelf_slot_t cs = { SHELF_NOW, t->name, false, card_thumb };
++                render_shelf_card(s_shelf_page, TANK_W, &cs, "FISH TANK", 0, -1);
++            } else if (t) {
++                shelf_slot_t cs = { t->time_mode == SHELF_TIME_PAUSED ? SHELF_PAUSED : SHELF_DORMANT, t->name, false, card_thumb };
++                int64_t now = clock_port_now_unix(), d = now > t->shelved_unix ? (now - t->shelved_unix) / 86400 : 0;
++                render_shelf_card(s_shelf_page, TANK_W, &cs, t->save_len ? "FISH TANK" : "FISH TANK - NEW", (int)d, -1);
++            }
++        }
++        s_shelf_baked = true;
++    }
++    render_shelf_card_swapping(-1);
++    memcpy(fb, s_shelf_page, (size_t)TANK_W * TANK_H * 2);
++    if (swap_t > SWAP_PULSE_S + SWAP_FADE_S) { memset(fb, 0, (size_t)TANK_W * TANK_H * 2); s_swap_go = true; }   /* dark: the swap after this frame is out */
++    else if (swap_t > SWAP_PULSE_S) render_fade(fb, TANK_W, (int)(256 * (1 - (swap_t - SWAP_PULSE_S) / SWAP_FADE_S)));
++    if (s_sh_rm && !s_sh_lib && sh_card_tank()) {    /* REMOVE: the panel, every frame (the hold fills) */
++        shelf_slot_t cs = { SHELF_DORMANT, sh_card_tank()->name, false, s_shr_thumb };
++        render_shelf_remove(fb, TANK_W, &cs, s_rm_refund, s_rm_n, s_rm_hold, 2);
++    }
++    if (s_sh_ren && !s_sh_lib) {                      /* a tank's RENAME: the keyboard over the backdrop, every frame */
++        shelf_slot_t cs = { SHELF_DORMANT, "", false, s_shr_thumb };
++        render_shelf_rename(fb, TANK_W, &cs, &s_shr, 2, tank.clock);
++    }
++}
++/* SWAP IN: everything saved, the tanks moved (shelf_swap journals it), a restart into the other one */
++static void sim_swap_in(int i) {
++    const shelf_tank_t *t = shelf_get(i);
++    if (!t) { s_swap_i = -1; s_shelf_baked = false; return; }
++    int tw, th; render_shelf_thumb_size(&tw, &th);
++    printf("MY TANKS: SWAP IN %s (tank %u) - saving, moving the tanks, restarting\n", t->name, (unsigned)t->id);
++    collection_flush();                               /* the tank's own records go with it into its slot */
++    if (!progression_save(&tank)) { printf("MY TANKS: the tank on the glass would not save - no swap, nothing moved\n"); s_swap_i = -1; s_shelf_baked = false; return; }
++    progression_carry_t c; progression_carry_take(&tank, &c);
++    if (!shelf_swap(i, s_shelf_thumb, s_shelf_thumb ? tw : 0, s_shelf_thumb ? th : 0, &c, sizeof c, clock_port_now_unix())) {
++        printf("MY TANKS: the swap could not start (no free slot, or the store refused) - nothing moved\n"); s_swap_i = -1; s_shelf_baked = false; return; }
++    if (s_exec_argv && !getenv("PT_SWITCHER_NORESTART")) {
++        fflush(stdout); execv("/proc/self/exe", s_exec_argv);   /* as the board's restart: the boot finishes the swap and loads the other tank */
++        printf("MY TANKS: the restart failed (%s) - the tank is loaded again here\n", strerror(errno));
++    }
++    sim_shelf_close();                                /* (a test's, or a restart that would not: the boot's order, in this process) */
++    tank_entropy = sim_entropy;
++    tank_init(&tank, SDL_GetTicks() + 7);
++    shelf_boot(clock_port_now_unix());
++    progression_boot(&tank); progression_shelf_settle(&tank); progression_swap_carry(&tank);
++    notice_sync(&tank); print_roster(&tank);
++    if (progression_setup_pending()) setup_begin(&tank);
++    selected_fish = -1;
++}
++static void sim_shelf_tap(float x, float y, uint32_t press_ms, uint32_t now_ms) {
++    if (s_swap_i >= 0) return;                        /* (SWAP IN under way) */
++    s_shelf_baked = false;                            /* whatever happens, the page is drawn afresh */
++    const int64_t press = (int64_t)press_ms * 1000, now = (int64_t)now_ms * 1000;
++    if (s_sh_moving) {                                /* MOVE: a place takes it (a tank there trades), CANCEL puts it back */
++        int r = render_shelf_tap(x, y);
++        if (r == SHELF_TAP_LIBRARY) { s_sh_moving = false; printf("MY TANKS: MOVE cancelled\n"); }
++        else if (r == SHELF_TAP_PREV && s_sh_page > 0) s_sh_page--;
++        else if (r == SHELF_TAP_NEXT && s_sh_page < sh_pages() - 1) s_sh_page++;
++        else if (r >= SHELF_TAP_SLOT0) {
++            int to = s_sh_page * 8 + r - SHELF_TAP_SLOT0, i = shelf_at_pos(s_mv_pos);
++            bool ok = to == s_mv_pos || shelf_move(i, to);
++            s_sh_moving = false;
++            if (ok && to != s_mv_pos) tank_emit(TEV_CONFIRM, -1);
++            printf("MY TANKS: MOVE place %d -> %d%s\n", s_mv_pos, to, ok ? "" : " - refused (the store)");
++        }
++        return;
++    }
++    if (s_sh_lib) {
++        if (open_wait_spent_at(&s_lib_wait, press, now)) return;   /* the opening tap's double */
++        if (s_sh_note) {                              /* a locked row's note: OK, or a tap outside it, closes it */
++            int r = render_library_note_tap(x, y);
++            if (r == LNOTE_TAP_OK || r == LNOTE_TAP_OUTSIDE) { s_sh_note = false; s_note_name = NULL; open_wait_start(&s_lib_wait, now); }
++            return;
++        }
++        int r = render_library_tap(x, y, 2);
++        if (r == LIB_TAP_PREV || r == LIB_TAP_NEXT) { s_lib_pg = r == LIB_TAP_NEXT; tank_emit(TEV_WHEEL_TICK, -1); return; }
++        if (r == LIB_TAP_ROW0 || r == LIB_TAP_ROW0 + 1) {
++            if (s_lib_pg != 0 || r == LIB_TAP_ROW0 + 1) {  /* the jelly tank, the piranhas, the minnows: NOT AVAILABLE ON HOME TANK YET */
++                s_sh_note = true; s_note_name = s_lib_pg != 0 ? (r == LIB_TAP_ROW0 ? "PIRANHAS" : "MINNOWS") : NULL;
++                open_wait_start(&s_lib_wait, now); return;
++            }
++            int price = sh_price();
++            if ((int)tank.sd_balance < price) { printf("MY TANKS: NEW TANK costs %d, the wallet has %d\n", price, (int)tank.sd_balance); return; }
++            if (shelf_free_places() < 1) { printf("MY TANKS: the shelves are full\n"); return; }
++            int i = price > 0 ? progression_buy_tank(&tank, price, clock_port_now_unix())   /* (journaled: a cut at any write is a tank bought and paid, or neither) */
++                              : shelf_new(SHELF_TYPE_FISH, clock_port_now_unix());
++            if (i < 0) { printf("MY TANKS: NEW TANK failed (the store refused) - nothing bought, nothing paid\n"); return; }
++            s_sh_lib = false; s_sh_page = shelf_get(i)->pos / 8;
++            printf("MY TANKS: NEW TANK %s at place %d for %d SD (wallet %d)\n", shelf_get(i)->name, shelf_get(i)->pos, price, (int)tank.sd_balance);
++        }
++        return;
++    }
++    {   /* the rail: the other pages (a tank with no such page answers NONE: render_big.c) */
++        int rr = render_shelf_tap(x, y);
++        if (rr == SHELF_TAP_TO_KEEPER || rr == SHELF_TAP_TO_SHOP || rr == SHELF_TAP_TO_VISITORS) {
++            s_shelf_from_ms = false; sim_shelf_close();
++            if (rr == SHELF_TAP_TO_KEEPER) milestones_view = true;
++            else if (rr == SHELF_TAP_TO_SHOP) shop_view = true;
++            else sim_collection_open();
++            return;
++        }
++    }
++    if ((s_sh_card >= 0 || s_sh_card == SH_CARD_GLASS) && render_shelf_card_tap(x, y) != SHC_TAP_OUTSIDE) {   /* (a tap off the card: the shelves', below - the card stays) */
++        if (open_wait_spent_at(&s_card_wait, press, now)) return;
++        int r = render_shelf_card_tap(x, y), i = s_sh_card;
++        if (r == SHC_TAP_OUTSIDE) { s_sh_card = -1; }
++        else if (r == SHC_TAP_RENAME) { s_sh_ren = true; render_shelf_rename_begin(&s_shr, sh_card_tank()->name); printf("MY TANKS: RENAME %s\n", sh_card_tank()->name); }
++        else if (i == SH_CARD_GLASS) { }               /* (its card has RENAME alone) */
++        else if (r == SHC_TAP_DORMANT || r == SHC_TAP_PAUSED) {
++            int mode = r == SHC_TAP_PAUSED ? SHELF_TIME_PAUSED : SHELF_TIME_DORMANT;
++            if (shelf_set_time(i, mode, clock_port_now_unix())) printf("MY TANKS: %s %s\n", shelf_get(i)->name, mode ? "PAUSED" : "DORMANT");
++        } else if (r == SHC_TAP_SWAP) {                /* the button answers at once; the swap runs once the glass is dark */
++            s_swap_i = i; s_swap_t0 = SDL_GetTicks();
++            printf("MY TANKS: SWAP IN %s tapped - the pulse, the fade, then the swap\n", shelf_get(i)->name);
++        } else if (r == SHC_TAP_MORE) {                /* MORE: REMOVE */
++            s_sh_rm = true; s_rm_refund = shelf_refund_value(i, s_rm_n); s_rm_hold = 0; s_rm_t0 = 0; s_rm_down = true; s_rm_press = SHM_TAP_NONE;   /* (the lift of this tap is not a press) */
++            open_wait_start(&s_rm_wait, now);
++        }
++        return;
++    }
++    int r = render_shelf_tap(x, y);
++    if (r == SHELF_TAP_CLOSE) s_shelf_from_ms = false; /* (the rail's CLOSE is the way to the tank, as on every wide page) */
++    if (r == SHELF_TAP_CLOSE) { sim_shelf_close(); printf("MY TANKS: CLOSE\n"); }
++    else if (r == SHELF_TAP_TOUCH_LOCK) printf("MY TANKS: the touch lock is the boards' - nothing to lock here\n");
++    else if (r == SHELF_TAP_SETTINGS) { s_shelf_from_ms = false; sim_shelf_close(); settings_view = true; }
++    else if (r == SHELF_TAP_LIBRARY) { s_sh_lib = true; s_lib_pg = 0; open_wait_start(&s_lib_wait, now); }
++    else if (r == SHELF_TAP_PREV && s_sh_page > 0) s_sh_page--;
++    else if (r == SHELF_TAP_NEXT && s_sh_page < sh_pages() - 1) s_sh_page++;
++    else if (r >= SHELF_TAP_SLOT0) {
++        int at = shelf_at_pos(s_sh_page * 8 + r - SHELF_TAP_SLOT0);
++        if (at == -2) { s_sh_lib = true; s_lib_pg = 0; open_wait_start(&s_lib_wait, now); }   /* an empty place: the library (its NEW TANK row over the place) */
++        else if (at == -1) s_sh_card = SH_CARD_GLASS;  /* the tank on the glass: its own card */
++        else if (at >= 0) s_sh_card = at;
++        if (at != -2) open_wait_start(&s_card_wait, now);
++    }
++}
++/* the visitors page's taps: its rail (the other pages), a cell (its passport), the pager */
++static void sim_collection_tap(float x, float y) {
++    int r = render_collection_tap(&tank, x, y);
++    if (r == COLL_TAP_CLOSE) { sim_collection_close(); milestones_view = true; }
++    else if (r == COLL_TAP_TO_TANK) sim_collection_close();
++    else if (r == COLL_TAP_TO_SHOP) { sim_collection_close(); shop_view = true; }
++    else if (r == COLL_TAP_TO_SETTINGS) { sim_collection_close(); settings_view = true; render_settings_home(); }
++    else if (r == COLL_TAP_TO_TANKS) { sim_collection_close(); sim_shelf_open(false); }
++}
++/* every frame while MY TANKS is up, with the finger as it is: SWAP IN's dark frame, REMOVE's hold, RENAME's keyboard
++ * (it follows the finger), and MOVE's way in (a finger held still 0.7 s on a tank on the shelves). true: the lift of
++ * the press still down is no tap (REMOVE done, a tank lifted) */
++static bool sim_shelf_poll(bool down, float x, float y, uint32_t now_ms) {
++    if (!shelf_view && !coll_view) { s_hold_down = down; return false; }
++    if (setup_active() || confirm_view) { sim_shelf_close(); sim_collection_close(); return false; }   /* (closed by a page or the prompt, not by CLOSE) */
++    if (!shelf_view) return false;
++    const int64_t now = (int64_t)now_ms * 1000;
++    if (s_swap_go) { s_swap_go = false; sim_swap_in(s_swap_i); return true; }
++    bool spend = false;
++    if (s_sh_rm && !s_sh_lib) {                        /* REMOVE's touch, every frame while it is up */
++        int h = render_shelf_remove_hit(x, y);
++        if (down && !s_rm_down) {                      /* a press: the hold counts from it - unless REMOVE has only just opened */
++            s_rm_press = h; s_rm_t0 = h == SHM_TAP_HOLD && !open_wait_spent(&s_rm_wait, now) ? now_ms : 0;
++        }
++        if (down && s_rm_t0) {
++            if (h != SHM_TAP_HOLD) { s_rm_t0 = 0; s_rm_hold = 0; }   /* (slid off it: start again) */
++            else s_rm_hold = (float)(now_ms - s_rm_t0) / (SHM_HOLD_S * 1000.0f);
++        }
++        if (s_rm_hold >= 1.0f) {
++            int i = s_sh_card; char nm[16];
++            snprintf(nm, sizeof nm, "%s", i >= 0 && shelf_get(i) ? shelf_get(i)->name : "?");
++            int got = i >= 0 ? progression_remove_tank(&tank, i) : -1;
++            if (got >= 0) tank_emit(TEV_CONFIRM, -1);
++            printf("MY TANKS: %s %s%s (+%d SD, wallet %d)\n", got >= 0 ? "removed" : "could not remove", nm,
++                   got >= 0 ? "" : " - the store refused", got >= 0 ? got : 0, (int)tank.sd_balance);
++            s_sh_rm = false; s_sh_card = -1; s_rm_t0 = 0; s_rm_hold = 0; s_shelf_baked = false; spend = true;
++            if (s_sh_page > sh_pages() - 1) s_sh_page = sh_pages() - 1;
++        } else if (!down && s_rm_down) {
++            if (s_rm_t0) { s_rm_t0 = 0; s_rm_hold = 0; }   /* lifted early: nothing */
++            else if ((h == SHM_TAP_BACK && s_rm_press == SHM_TAP_BACK) || (h == SHM_TAP_OUTSIDE && s_rm_press == SHM_TAP_OUTSIDE)) {
++                s_sh_rm = false; s_shelf_baked = false; open_wait_start(&s_card_wait, now);   /* back to the card */
++            }
++        }
++    }
++    s_rm_down = down;
++    if (s_sh_ren && !s_sh_lib) {                       /* the RENAME keyboard's touch: it follows the finger, not taps */
++        int r = render_shelf_rename_touch(&s_shr, x, y, down);
++        if (r == SHR_TICK) tank_emit(TEV_WHEEL_TICK, -1);
++        else if (r == SHR_CANCEL) { s_sh_ren = false; s_shelf_baked = false; open_wait_start(&s_card_wait, now); }
++        else if (r == SHR_DONE) {
++            char nm[24]; render_shelf_rename_name(&s_shr, nm, sizeof nm);
++            bool ok = shelf_rename(sh_card_index(), nm);
++            s_sh_ren = false; s_shelf_baked = false; tank_emit(TEV_CONFIRM, -1); open_wait_start(&s_card_wait, now);
++            printf("MY TANKS: renamed %s%s\n", ok && sh_card_tank() ? sh_card_tank()->name : "?", ok ? "" : " (the store refused: the old name stays)");
++        }
++    }
++    if (!s_sh_lib && !s_sh_ren && !s_sh_rm && !s_sh_moving) {   /* MOVE's way in (the wide page: a card is open beside the shelves, and is no page over them) */
++        if (down && !s_hold_down) { s_hold_t0 = now_ms; s_hold_x = x; s_hold_y = y; }
++        if (down && s_hold_t0 && (fabsf(x - s_hold_x) > 24 || fabsf(y - s_hold_y) > 24)) s_hold_t0 = 0;   /* (a finger that wanders is no hold) */
++        if (down && s_hold_t0 && now_ms - s_hold_t0 > 700) {
++            s_hold_t0 = 0;
++            int r = render_shelf_tap(x, y);
++            if (r >= SHELF_TAP_SLOT0) {
++                int pos = s_sh_page * 8 + r - SHELF_TAP_SLOT0, at = shelf_at_pos(pos);
++                if (at != -2) { s_sh_moving = true; s_mv_pos = pos; s_shelf_baked = false; tank_emit(TEV_WHEEL_TICK, -1); spend = true;
++                                printf("MY TANKS: MOVE - place %d in hand\n", pos); }
++            }
++        }
++    } else s_hold_t0 = 0;
++    s_hold_down = down;
++    return spend;
++}
++
+ static void frame_paint(uint32_t now) {
+     if (adv_up()) adv_render(canvas_buf, TANK_W);              /* the ADVANCED page (0.3.9.2) */
+     else if (setup_lab_black()) render_lab_page(&tank, canvas_buf, TANK_W, tank.clock);      /* THE FISH LAB's pages (0.4.3): a black page of their own */
+     else if (setup_evo_black()) render_evo_held(&tank, canvas_buf, TANK_W, tank.clock);      /* THE PARAGON'S REVEAL (0.4.3): its own page, held */
+     else if (setup_is_about()) render_keeper_about(&tank, canvas_buf, TANK_W, tank.clock);   /* MORE's pages (0.4.2): over the keeper page */
++    else if (s_shelf_want || shelf_view) {             /* MY TANKS: on the frame it opens, the bare tank is the NOW slot's picture */
++        if (s_shelf_want) { render_tank(&tank, canvas_buf, TANK_W); sim_shelf_snapshot(canvas_buf); }
++        sim_shelf_render(canvas_buf);
++    }
++    else if (coll_view) render_collection(&tank, canvas_buf, TANK_W);   /* the VISITORS page */
+     else if (milestones_view) render_milestones(&tank, canvas_buf, TANK_W);
+     else if (settings_view) {
+         render_gfx_settle(&tank, canvas_buf, TANK_W);          /* THE GRAPHICS PAGE's ONE MOMENT: a change made on it baked in behind the page (as the boards) */
+@@ -4674,7 +5022,8 @@ static void frame_cb(void) {
+         return;
+     }
+     tank.hold_light = (setup_active() && !setup_is_about()) || confirm_view;   /* no lights-out mid-name (MORE's pages: no hold, as the keeper page) */
+-    tank.ui_cover = tank.hold_light || milestones_view || settings_view || shop_view || battery_view || updates_view || adv_up();   /* a fry's spawning waits */
++    tank.ui_cover = tank.hold_light || milestones_view || settings_view || shop_view || battery_view || updates_view || adv_up()
++                    || shelf_view || s_shelf_want || coll_view;   /* a fry's spawning waits */
+     adv_tick(dt);
+     tank_tick(&tank, dt, llm_active ? advisor_llm : advisor_rules);
+     {   /* the pretend cell, and the battery page's history fed once a second, as the device feeds it */
+@@ -6736,6 +7085,174 @@ static int hero_shot(const char *prefix) {
+  * the instruction booklet's prologue picture): the two fry a new tank starts
+  * with, the beds as tank_new_population leaves them, a clean glass, the light
+  * on; the fry posed side-on like the hero's cast. <prefix>_fresh.ppm */
++
++/* --selftest-switcher-boot: the other half of --selftest-switcher run with PT_SWITCHER_TEST_EXEC in the environment: the
++ * program the SWAP IN restarted, on the scratch board the test left - the boot's own order, and what it must find */
++static int selftest_switcher_boot(void) {
++    #define BFAIL(...) do { printf("FAIL: switcher-boot: "); printf(__VA_ARGS__); printf("\n"); return 1; } while (0)
++    g_switcher = true;
++    collection_set_more(calloc(1, collection_more_size()));
++    shelf_boot(clock_port_now_unix());
++    tank_init(&tank, 5); progression_boot(&tank); progression_shelf_settle(&tank); progression_swap_carry(&tank);
++    if (shelf_count() != 1 || shelf_now()->id == 1 || shelf_get(0)->id != 1 || shelf_get(0)->save_len == 0)
++        BFAIL("tank %u on the glass, the shelf holds %d (tank %u)", (unsigned)shelf_now()->id, shelf_count(), shelf_count() ? (unsigned)shelf_get(0)->id : 0u);
++    if (!progression_setup_pending()) BFAIL("the tank that came in is not a fresh one on its first-run setup");
++    if (tank.sd_balance != 600) BFAIL("the wallet did not follow the glass (%d)", (int)tank.sd_balance);
++    printf("selftest-switcher: PASS - the restart finished the swap: tank %u on the glass (fresh), tank 1 on the shelf with its save, wallet %d\n", (unsigned)shelf_now()->id, (int)tank.sd_balance);
++    return 0;
++}
++
++/* --selftest-switcher <prefix>: MY TANKS in the window, on a scratch save - opened, a new tank bought, swapped in
++ * (a fresh tank: the first-run setup), the first swapped back (its fish by name), PAUSED / DORMANT, a rename, REMOVE's
++ * BACK and its hold - through the same taps and polls the window's loop makes; the pages as <prefix>_<name>.ppm.
++ * PT_SWITCHER_NORESTART: the restart after a swap is the boot's order in this process */
++static int selftest_switcher(const char *prefix) {
++    static uint16_t fb[TANK_W * TANK_H], scene[TANK_W * TANK_H];
++    char path[600], cmd[700];
++    #define WFAIL(...) do { printf("FAIL: switcher: "); printf(__VA_ARGS__); printf("\n"); return 1; } while (0)
++    const char *dir = sim_shelf_dir();
++    snprintf(cmd, sizeof cmd, "rm -rf '%s' && mkdir -p '%s'", dir, dir); if (system(cmd)) WFAIL("no scratch directory");
++    sim_shelf_board();
++    static char *exec_argv[] = { "fishsim", "--selftest-switcher-boot", NULL };
++    if (getenv("PT_SWITCHER_TEST_EXEC")) s_exec_argv = exec_argv;   /* the window's own restart: the program again, the boot finishing the swap */
++    else { setenv("PT_SWITCHER_NORESTART", "1", 1); s_exec_argv = NULL; }
++    render_set_scene_cache(scene); render_set_vignette_cache(vig_buf); render_set_card_cache(card_buf); render_set_modal_cache(give_buf, gift_buf); render_set_dirty_mask(dirty_buf);
++    /* a board from before the shelf (the window never read one): its save is the tank on the glass - tank 1, MY TANK - and nothing else */
++    g_switcher = false;
++    tank_init(&tank, 4242); tank_new_population(&tank); progression_setup_done(&tank);
++    snprintf(tank.fish[0].name, sizeof tank.fish[0].name, "ALPHA"); tank_set_name(&tank, 1, "BETA");
++    tank.sd_balance = 900;
++    if (!progression_save(&tank)) WFAIL("the first save");
++    const uint32_t uid_a = tank.fish[0].uid, uid_b = tank.fish[1].uid;
++    g_switcher = true;
++    collection_set_more(calloc(1, collection_more_size()));
++    shelf_boot(clock_port_now_unix());
++    if (shelf_now()->id != 1 || shelf_count() != 0 || strcmp(shelf_now()->name, "MY TANK") || shelf_now()->pos != 0) WFAIL("a first boot with shelves: tank %u \"%s\" at place %d on the glass, %d on the shelf", (unsigned)shelf_now()->id, shelf_now()->name, shelf_now()->pos, shelf_count());
++    tank_init(&tank, 77); progression_boot(&tank);
++    if (tank.n_fish != 2 || tank.fish[0].uid != uid_a || tank.fish[1].uid != uid_b || strcasecmp(tank.fish[0].name, "ALPHA") || strcasecmp(tank.fish[1].name, "BETA") || tank.sd_balance != 900)
++        WFAIL("the first boot with shelves changed the tank: %d fish, %s (%u) and %s (%u), wallet %d", tank.n_fish, tank.fish[0].name, (unsigned)tank.fish[0].uid, tank.fish[1].name, (unsigned)tank.fish[1].uid, (int)tank.sd_balance);
++    printf("switcher: a save from before the shelf is tank 1 on the glass, its fish as they were\n");
++    const uint32_t id0 = shelf_now()->id;
++    /* a frame as the window draws it while the page is up, then the finger's state (the window: once a frame) */
++    #define FRAME(name) do { for (int f = 0; f < 3; f++) tank.clock += 1.0f / 60.0f; \
++        if (s_shelf_want) { render_tank(&tank, fb, TANK_W); sim_shelf_snapshot(fb); } \
++        if (shelf_view) sim_shelf_render(fb); \
++        if (name) { snprintf(path, sizeof path, "%s_%s.ppm", prefix, name); write_ppm(path, fb); } } while (0)
++    #define TAP(at_x, at_y) do { uint32_t t_ms = FT(); \
++        (void)sim_shelf_poll(true, (float)(at_x), (float)(at_y), t_ms); sim_shelf_poll(false, (float)(at_x), (float)(at_y), t_ms + 80); \
++        sim_shelf_tap((float)(at_x), (float)(at_y), t_ms, t_ms + 80); } while (0)
++    #define AT(what_, cx, cy) do { int ax, ay; render_big_shelf_where(what_, &ax, &ay); cx = ax; cy = ay; } while (0)
++    #define SWAP_WAIT() do { for (int f = 0; f < 80 && shelf_view; f++) { usleep(25000); FRAME(NULL); sim_shelf_poll(false, 0, 0, SDL_GetTicks()); }   /* (SDL_Delay needs SDL started; this runs before) */ } while (0)   /* the pulse, the fade, the dark frame, the swap */
++
++    int x, y; static uint32_t sw_off;   /* the window's clock, made to jump: every tap 0.6 s after the one before it, past every opening tap's double */
++    #define FT() (SDL_GetTicks() + (sw_off += 600))
++    sim_shelf_open(true);
++    if (!s_shelf_want || s_sh_card != SH_CARD_GLASS) WFAIL("MY TANKS did not open on the tank on the glass");
++    FRAME("glass_card");
++    if (!shelf_view) WFAIL("the page did not come up");
++    AT(BIGSH_LIB, x, y); TAP(x, y); FRAME("library");
++    if (!s_sh_lib) WFAIL("THE LIBRARY did not open");
++    {   int rx, ry; render_big_library_where(BIGLIB_ROW0 + 1, &rx, &ry); TAP(rx, ry); FRAME("library_note"); }   /* the jelly tank's row: its note */
++    if (!s_sh_note) WFAIL("the jelly tank's row gave no note");
++    {   int nx, ny; render_big_library_note_where(BIGLN_OK, &nx, &ny); TAP(nx, ny); }
++    if (s_sh_note) WFAIL("the note's OK did not close it");
++    {   int rx, ry; render_big_library_where(BIGLIB_ROW0, &rx, &ry); TAP(rx, ry); }   /* NEW TANK: the first is free */
++    if (shelf_count() != 1) WFAIL("NEW TANK: %d on the shelf", shelf_count());
++    if (tank.sd_balance != 600) WFAIL("NEW TANK left the wallet at %d (900 - 300: a second fish tank costs SHELF_NEW_PRICE)", (int)tank.sd_balance);
++    if (s_sh_lib) WFAIL("NEW TANK left THE LIBRARY up");
++    FRAME("two_tanks");
++    if (shelf_get(0)->save_len != 0) WFAIL("the new tank is not fresh");
++    /* its card, SWAP IN: the pulse, the fade, the swap, the restart into a fresh tank */
++    {   int i = shelf_count() - 1; AT(BIGSH_SLOT0 + shelf_get(i)->pos % 8, x, y); TAP(x, y); }
++    if (s_sh_card != shelf_count() - 1) WFAIL("the new tank's card did not open (card %d)", s_sh_card);
++    FRAME("card_new");
++    {   int cx, cy; AT(BIGSH_SWAP, cx, cy); TAP(cx, cy); }
++    if (s_swap_i < 0) WFAIL("SWAP IN did not start");
++    SWAP_WAIT();
++    if (shelf_view) WFAIL("SWAP IN's dark frame never came");
++    if (shelf_view) WFAIL("MY TANKS is still up after the swap");
++    if (shelf_now()->id == id0 || shelf_count() != 1 || shelf_get(0)->id != id0) WFAIL("after SWAP IN: tank %u on the glass, the shelf holds tank %u", (unsigned)shelf_now()->id, (unsigned)shelf_get(0)->id);
++    if (!progression_setup_pending()) WFAIL("the fresh tank did not open on the first-run setup");
++    if (tank.sd_balance != 600) WFAIL("the wallet did not follow the glass (%d)", (int)tank.sd_balance);
++    setup_cancel(&tank); progression_setup_done(&tank);
++    if (!progression_save(&tank)) WFAIL("the fresh tank's save");
++    if (shelf_get(0)->save_len == 0) WFAIL("the tank that left has no save in its slot");
++    printf("switcher: swapped into the new tank - tank %u on the glass, tank %u on the shelf with its save\n", (unsigned)shelf_now()->id, (unsigned)shelf_get(0)->id);
++    /* and back: ALPHA and BETA by name */
++    sim_shelf_open(false); FRAME("fresh_tank_page");
++    {   int i = shelf_index_of(id0); AT(BIGSH_SLOT0 + shelf_get(i)->pos % 8, x, y); TAP(x, y); }
++    if (s_sh_card != shelf_index_of(id0)) WFAIL("the first tank's card did not open (card %d)", s_sh_card);
++    FRAME("card_first");
++    {   int cx, cy; AT(BIGSH_PAUSED, cx, cy); TAP(cx, cy); }
++    if (shelf_get(s_sh_card)->time_mode != SHELF_TIME_PAUSED) WFAIL("PAUSED was not taken");
++    {   int cx, cy; AT(BIGSH_DORMANT, cx, cy); TAP(cx, cy); }
++    if (shelf_get(s_sh_card)->time_mode != SHELF_TIME_DORMANT) WFAIL("DORMANT was not taken");
++    {   int cx, cy; AT(BIGSH_RENAME, cx, cy); TAP(cx, cy); }
++    if (!s_sh_ren) WFAIL("RENAME did not open");
++    FRAME("rename");
++    {   float kx, ky;                                 /* a key acts when the finger lifts on the key it landed on */
++        static const int KEYS[] = { SHK_CLEAR, SHK_CHAR0, SHK_CHAR0 + 1, SHK_DONE };   /* the old name cleared, the page's first two letters, DONE */
++        for (int k = 0; k < 4; k++) { render_shelf_rename_key_xy(KEYS[k], &kx, &ky); sim_shelf_poll(true, kx, ky, FT()); sim_shelf_poll(false, kx, ky, FT()); } }
++    if (s_sh_ren) WFAIL("RENAME did not close on DONE");
++    {   const char *want = render_shelf_rename_keys(0); const char *got = shelf_get(shelf_index_of(id0))->name;
++        if (got[0] != want[0] || got[1] != want[1] || got[2]) WFAIL("RENAME: the name is \"%s\", not the page's \"%c%c\"", got, want[0], want[1]); }
++    printf("switcher: renamed to \"%s\"\n", shelf_get(shelf_index_of(id0))->name);
++    {   int cx, cy; AT(BIGSH_MORE, cx, cy); TAP(cx, cy); }
++    if (!s_sh_rm) WFAIL("REMOVE did not open");
++    FRAME("remove"); sim_shelf_poll(false, 0, 0, FT());   /* the frame after the tap that opened it: the finger is up */
++    {   int hx = -1, hy = -1;                         /* where REMOVE's buttons are: asked of the page itself */
++        for (int yy = BIG_WC_Y + 150; yy < BIG_WC_Y + BIG_WC_H && hx < 0; yy += 4)
++            for (int xx = BIG_WD_X; xx < BIG_WD_X + BIG_WD_W; xx += 4) if (render_shelf_remove_hit((float)xx, (float)yy) == SHM_TAP_BACK) { hx = xx; hy = yy; break; }
++        if (hx < 0) WFAIL("REMOVE's BACK is nowhere");
++        uint32_t t_ms = FT();
++        sim_shelf_poll(true, (float)hx, (float)hy, t_ms); sim_shelf_poll(false, (float)hx, (float)hy, t_ms + 60); }
++    if (s_sh_rm || s_sh_card != shelf_index_of(id0)) WFAIL("REMOVE's BACK did not go back to the card (panel %s, card %d)", s_sh_rm ? "up" : "closed", s_sh_card);
++    /* MOVE: a finger held still 0.7 s on the shelved tank lifts it, the empty place next to it takes it */
++    {   int i = shelf_index_of(id0), from = shelf_get(i)->pos; AT(BIGSH_SLOT0 + from % 8, x, y);
++        uint32_t t_ms = FT();
++        sim_shelf_poll(true, (float)x, (float)y, t_ms); sim_shelf_poll(true, (float)x, (float)y, t_ms + 400); FRAME("before_move");
++        if (s_sh_moving) WFAIL("MOVE came in 0.4 s after the press");
++        sim_shelf_poll(true, (float)x, (float)y, t_ms + 800); FRAME("move");
++        if (!s_sh_moving) WFAIL("a finger held 0.8 s on a shelved tank lifted nothing");
++        sim_shelf_poll(false, (float)x, (float)y, t_ms + 850); }
++    {   int to = 2; for (; to < 8 && shelf_at_pos(to) != -2; to++) {}
++      int tx, ty; render_big_shelf_where(BIGSH_SLOT0 + to, &tx, &ty); TAP(tx, ty); }
++    if (s_sh_moving) WFAIL("MOVE did not end on a place");
++    if (shelf_get(shelf_index_of(id0))->pos < 1 || shelf_at_pos(shelf_get(shelf_index_of(id0))->pos) != shelf_index_of(id0)) WFAIL("MOVE: the tank is at place %d", shelf_get(shelf_index_of(id0))->pos);
++    printf("switcher: moved to place %d\n", shelf_get(shelf_index_of(id0))->pos);
++    /* home for the first tank */
++    {   int i = shelf_index_of(id0); AT(BIGSH_SLOT0 + shelf_get(i)->pos % 8, x, y); TAP(x, y); }
++    if (s_sh_card != shelf_index_of(id0)) WFAIL("the first tank's card did not open again (card %d)", s_sh_card);
++    {   int cx, cy; AT(BIGSH_SWAP, cx, cy); TAP(cx, cy); }
++    SWAP_WAIT();
++    if (shelf_view) WFAIL("the second SWAP IN never ran");
++    if (shelf_now()->id != id0) WFAIL("back on tank %u, not the first (%u)", (unsigned)shelf_now()->id, (unsigned)id0);
++    if (tank.n_fish < 2 || strcasecmp(tank.fish[0].name, "ALPHA") || strcasecmp(tank.fish[1].name, "BETA")) WFAIL("the first tank came back as %d fish, %s and %s", tank.n_fish, tank.fish[0].name, tank.fish[1].name);
++    printf("switcher: back on the first tank - %s and %s by name\n", tank.fish[0].name, tank.fish[1].name);
++    /* REMOVE the other one: HOLD TO SELL held */
++    sim_shelf_open(false); FRAME(NULL);
++    if (shelf_count() != 1) WFAIL("after the swaps: %d on the shelf", shelf_count());
++    {   int i = 0; AT(BIGSH_SLOT0 + shelf_get(i)->pos % 8, x, y); TAP(x, y); }
++    if (s_sh_card != 0) WFAIL("the shelved tank's card did not open (card %d)", s_sh_card);
++    FRAME(NULL);                                        /* (the card's places are those of the card last drawn: a frame between taps, as in the window) */
++    {   int cx, cy; AT(BIGSH_MORE, cx, cy); TAP(cx, cy); }
++    if (!s_sh_rm) WFAIL("REMOVE did not open (2)");
++    sim_shelf_poll(false, 0, 0, FT());                    /* the frame after the tap that opened it: the finger is up */
++    {   int hx = -1, hy = -1;
++        for (int yy = BIG_WC_Y + 150; yy < BIG_WC_Y + BIG_WC_H && hx < 0; yy += 4)
++            for (int xx = BIG_WD_X; xx < BIG_WD_X + BIG_WD_W; xx += 4) if (render_shelf_remove_hit((float)xx, (float)yy) == SHM_TAP_HOLD) { hx = xx; hy = yy; break; }
++        if (hx < 0) WFAIL("HOLD TO SELL is nowhere");
++        uint32_t t_ms = FT();
++        sim_shelf_poll(true, (float)hx, (float)hy, t_ms);
++        for (int k = 1; k <= 6 && s_sh_rm; k++) { sim_shelf_poll(true, (float)hx, (float)hy, t_ms + (uint32_t)k * 450); FRAME(k == 2 ? "remove_hold" : NULL); } }
++    if (s_sh_rm || shelf_count() != 0) WFAIL("REMOVE: %d on the shelf, the panel %s", shelf_count(), s_sh_rm ? "still up" : "closed");
++    printf("switcher: the other tank removed - %d on the shelf, wallet %d\n", shelf_count(), (int)tank.sd_balance);
++    {   int cx, cy; AT(BIGSH_RAIL0 + 5, cx, cy); TAP(cx, cy); }   /* the rail's CLOSE */
++    if (shelf_view) WFAIL("CLOSE left the page up");
++    printf("selftest-switcher: PASS - %s_*.ppm\n", prefix);
++    return 0;
++}
++
+ static int fresh_shot(const char *prefix) {
+     tank_init(&tank, 2026);
+     tank_new_population(&tank);
+@@ -26378,7 +26895,7 @@ int main(int argc, char **argv) {
+                                        && strcmp(argv[a], "--selftest-bigshelf") && strcmp(argv[a], "--bigshelf-shot")
+                                        && strcmp(argv[a], "--selftest-bigvis") && strcmp(argv[a], "--bigvis-shot")
+                                        && strcmp(argv[a], "--selftest-bigupd") && strcmp(argv[a], "--bigupd-shot") && strcmp(argv[a], "--selftest-bigum") && strcmp(argv[a], "--bigum-shot")
+-                                       && strcmp(argv[a], "--selftest-home-wifi")) render_big_pocket_pages(true);
++                                       && strcmp(argv[a], "--selftest-home-wifi") && strcmp(argv[a], "--selftest-switcher")) render_big_pocket_pages(true);
+ #endif
+     sim_settings_boot();                                         /* GRAPHICS and the VIGNETTE (0.4.2): the device's, as the boards read NVS at boot */
+     if (getenv("PT_GFX")) { const char *g = getenv("PT_GFX");   /* (PT_GFX=low|medium: the tests at that level) */
+@@ -26470,6 +26987,8 @@ int main(int argc, char **argv) {
+         if (strcmp(argv[a], "--selftest-floor-octo") == 0) return selftest_floor_octo();   /* (0.4.3, Strato 11-23: the snail over the octopus) */
+         if (strcmp(argv[a], "--selftest-octo-den-move") == 0) return selftest_octo_den_move();   /* (0.4.3 audit SOC-2) */
+         if (strcmp(argv[a], "--octopus") == 0 && a + 1 < argc) octo_put(atoi(argv[a + 1]), TANK_W * 0.5f);   /* ... one in the live tank, wandering */
++        if (strcmp(argv[a], "--selftest-switcher") == 0 && a + 1 < argc) return selftest_switcher(argv[a + 1]);
++        if (strcmp(argv[a], "--selftest-switcher-boot") == 0) return selftest_switcher_boot();
+         if (strcmp(argv[a], "--fresh-shot") == 0 && a + 1 < argc) return fresh_shot(argv[a + 1]);
+         if (strcmp(argv[a], "--page-shot") == 0 && a + 1 < argc) return page_shot(argv[a + 1]);
+         if (strcmp(argv[a], "--gfx-page-shot") == 0 && a + 1 < argc) return gfx_page_shot(argv[a + 1]);
+@@ -26798,6 +27317,7 @@ int main(int argc, char **argv) {
+         if (strcmp(argv[a], "--selftest-gaze") == 0) return selftest_gaze();
+     }
+ 
++    s_exec_argv = argv;                               /* MY TANKS: a SWAP IN restarts the program with the same words */
+     tank_entropy = sim_entropy;                       /* fish and tank IDs: the OS (the selftests keep the seeded mix) */
+     tank_init(&tank, (uint32_t)SDL_GetTicks() + 7);
+     battery_init(&sim_bat, NULL);
+@@ -26828,6 +27348,11 @@ int main(int argc, char **argv) {
+         char p[512]; snprintf(p, sizeof p, "%s/.cache/pocket-tank/forms.sav", getenv("HOME") ? getenv("HOME") : ".");
+         remove(p); setenv("POCKET_TANK_SAVE", p, 1);
+     }
++    g_switcher = !(getenv("PT_SWITCHER") && !strcmp(getenv("PT_SWITCHER"), "0")) && !forms && !creator;
++    if (g_switcher) {                                  /* the shelf before the tank (it finishes a swap cut short: firmware main.c's order) */
++        collection_set_more(calloc(1, collection_more_size()));   /* the visitor book's pages, read back from the store */
++        shelf_boot(clock_port_now_unix());
++    }
+     progression_boot(&tank);               /* restore, or a new random pair */
+     if (creator) {
+         tank.sd_balance = 2500;
+@@ -27028,7 +27553,9 @@ int main(int argc, char **argv) {
+             if (r == SET_TAP_CLOSE) { settings_view = false; milestones_view = true; ms_back = true; }   /* back to the milestones page */
+ #ifdef TANK_P4                                           /* the big screens' rail */
+             else if (r == SET_TAP_TO_TANK) { settings_view = false; ms_back = true; }
+-            else if (r == SET_TAP_TO_KEEPER || r == SET_TAP_TO_VISITORS || r == SET_TAP_TO_TANKS) { settings_view = false; milestones_view = true; ms_back = true; }
++            else if (r == SET_TAP_TO_VISITORS) { settings_view = false; ms_back = true; sim_collection_open(); }
++            else if (r == SET_TAP_TO_TANKS) { settings_view = false; ms_back = true; sim_shelf_open(false); }   /* (the wide page's rail: main.c opens it) */
++            else if (r == SET_TAP_TO_KEEPER) { settings_view = false; milestones_view = true; ms_back = true; }
+             else if (r == SET_TAP_TO_SHOP) { settings_view = false; shop_view = true; ms_back = true; }
+ #endif
+             else if (r == SET_TAP_UPDATES) { settings_view = false; updates_view = true; updates_page_open(); ms_back = true; printf("updates page\n"); }
+@@ -27057,7 +27584,8 @@ int main(int argc, char **argv) {
+                 printf("update mode: the tank would save and restart now (pretend radio; POCKET_TANK_FAKE_UPDATE steers the check)\n");
+             }
+         }
+-        bool modal = confirm_view || setup_up || settings_view || shop_view || battery_view || updates_view || adv_up();
++        if (sim_shelf_poll(mpress, (float)mx, (float)my, press_ms)) press_spent = true;   /* MY TANKS: REMOVE done, a tank lifted (its lift is no tap) */
++        bool modal = confirm_view || setup_up || settings_view || shop_view || battery_view || updates_view || adv_up() || shelf_view || s_shelf_want || coll_view;
+         if (press_spent && mpress) held_page = true;   /* (no fish called, no piece's page) */
+         sim_tank_gestures(mpress, mx, my, press_x, press_y, now_ms - press_ms, modal, &held_page);
+         if (!mpress && mdown) {
+@@ -27080,6 +27608,12 @@ int main(int argc, char **argv) {
+                 if (notice_dismiss() && !notice_current() && ef >= 0) { selected_fish = -1; setup_begin_evolve_tank(&tank, ef); printf("notice: the card tapped - %s's reveal\n", tank.fish[ef].name); }
+             }
+             else if (battery_view) battery_view = false;      /* the battery page: any click closes it */
++            else if (shelf_view) {                         /* MY TANKS: the shelf, a card, THE LIBRARY (RENAME's keyboard and REMOVE's panel take the finger, not taps) */
++                if (!s_sh_ren && !s_sh_rm && (mx - press_x) * (mx - press_x) + (my - press_y) * (my - press_y) < 24 * 24) sim_shelf_tap((float)press_x, (float)press_y, press_ms, now_ms);
++            }
++            else if (coll_view) {                           /* the VISITORS page */
++                if ((mx - press_x) * (mx - press_x) + (my - press_y) * (my - press_y) < 24 * 24) sim_collection_tap((float)press_x, (float)press_y);
++            }
+             else if (settings_view || updates_view || ms_back || adv_up()) ms_back = false;   /* the page owns the glass: render_settings_touch took it
+                                                                     (and its CLOSE already brought the milestones page back) */
+             else if (shop_view) {                       /* the shop: a row's modal, UNLOCK, HOW TO EARN, CLOSE */
+@@ -27088,7 +27622,8 @@ int main(int argc, char **argv) {
+ #ifdef TANK_P4
+                 else if (r == SHOP_TAP_TO_TANK) { shop_view = false; render_shop_leave(); }                 /* the big screens' rail */
+                 else if (r == SHOP_TAP_TO_SETTINGS) { shop_view = false; render_shop_leave(); settings_view = true; }
+-                else if (r == SHOP_TAP_TO_VISITORS || r == SHOP_TAP_TO_TANKS) { shop_view = false; render_shop_leave(); milestones_view = true; }   /* (not in this window: the keeper page) */
++                else if (r == SHOP_TAP_TO_VISITORS) { shop_view = false; render_shop_leave(); sim_collection_open(); }
++                else if (r == SHOP_TAP_TO_TANKS) { shop_view = false; render_shop_leave(); sim_shelf_open(false); }   /* (the wide page's rail: main.c opens it) */
+ #endif
+                 else if (r == SHOP_TAP_LAB) {               /* THE FISH LAB's OPEN (0.4.3): the creator's pages, for a fry made to order */
+                     shop_view = false; render_shop_leave(); setup_begin_lab(&tank);
+@@ -27166,6 +27701,16 @@ int main(int argc, char **argv) {
+                     setup_begin_rename(&tank, r - MS_TAP_RENAME);
+                     printf("milestones: renaming %s (the wheel; CANCEL / DONE)\n", tank.fish[r - MS_TAP_RENAME].name);
+                 }
++                else if (r == MS_TAP_TANKS) {                    /* the foot's shelf: MY TANKS, from the keeper page (0.4; the device: BOOT twice) */
++                    milestones_view = false; selected_fish = -1;
++                    progression_ack_milestones(&tank); render_milestones_leave();
++                    sim_shelf_open(true);
++                }
++                else if (r == MS_TAP_VISITORS) {               /* the foot's VISITORS */
++                    milestones_view = false; selected_fish = -1;
++                    progression_ack_milestones(&tank); render_milestones_leave();
++                    sim_collection_open();
++                }
+                 else if (r == MS_TAP_CLOSE || r == MS_TAP_SETTINGS || r == MS_TAP_SHOP) {
+                     milestones_view = false; settings_view = r == MS_TAP_SETTINGS; shop_view = r == MS_TAP_SHOP;
+                     if (settings_view) render_settings_home();   /* (the settings page itself, never its GRAPHICS face left up) */

@@ -1,6 +1,6 @@
 /* pt_i18n_dict.h - pocket-tank in Chinese: the English the simulator draws, and what the glass shows for it.
  * Made by rt/i18n/gen.py from the zh_*.tsv files there; sorted by the C library's strcmp, for a binary search. */
-#define PT_I18N_N 998
+#define PT_I18N_N 1000
 static const struct { const char *en, *zh; } pt_i18n_dict[PT_I18N_N] = {
     { "1 MIN", "1 分钟" },
     { "10 MIN", "10 分钟" },
@@ -269,6 +269,7 @@ static const struct { const char *en, *zh; } pt_i18n_dict[PT_I18N_N] = {
     { "FISH LAB", "鱼类实验室" },
     { "FISH PERSONALITIES WILL", "鱼的性格会随着" },
     { "FISH TANK", "会思考的鱼缸" },
+    { "FISH TANK - NEW", "鱼缸 - 全新" },
     { "FISH THAT THINK FOR THEMSELVES. FEED THEM, TEND THE TANK, WATCH THEM GROW.", "每条鱼都有自己的想法。喂它们，打理鱼缸，看它们长大。" },
     { "FISH TRUST YOU TWICE AS FAST", "鱼的信任涨得快一倍" },
     { "FIVE CRITTERS IS THE MOST", "最多五只小家伙" },
@@ -546,6 +547,7 @@ static const struct { const char *en, *zh; } pt_i18n_dict[PT_I18N_N] = {
     { "OLIVE", "橄榄" },
     { "ON BATTERY", "使用电池" },
     { "ON PATREON", "孵化队成员" },
+    { "ON THE GLASS", "正在显示" },
     { "ON THE SHELF", "在展柜里" },
     { "ON YOUR TANK.", "在你的鱼缸上生效。" },
     { "ON: FOOD FALLS WHEN THEY BEG.", "开：它们讨食就会掉饲料。" },
@@ -1001,7 +1003,7 @@ static const struct { const char *en, *zh; } pt_i18n_dict[PT_I18N_N] = {
     { "上下滑动换字", "上下滑动换字" },
     { "换一个", "换一个" },
 };
-#define PT_I18N_FMT 146
+#define PT_I18N_FMT 147
 static const struct { const char *en, *zh; } pt_i18n_fmt[PT_I18N_FMT] = {
     { "%.1f INCHES", "%.1f 英寸" },
     { "%d CM", "%d 厘米" },
@@ -1149,4 +1151,5 @@ static const struct { const char *en, *zh; } pt_i18n_fmt[PT_I18N_FMT] = {
     { "TAP THE CROSS  %d OF 9", "点十字 %d / 9" },
     { "VERSION %s %s, %.1f MB", "版本 %s %s，%.1f MB" },
     { "%s %s", "%s %s" },
+    { "TANK %d", "%d 号缸" },
 };

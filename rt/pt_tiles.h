@@ -210,6 +210,7 @@ static void pt_t_end(void) {
    The battery pill, a card, a notice, the toast and the tool chip are overlay tiles, as on the Tab5. */
 #define PT_T_WHOLE() (adv_up() || setup_lab_black() || setup_evo_black() || setup_is_about() || milestones_view || settings_view || \
                       updates_view || shop_view || setup_active() || confirm_view || battery_view || sim_view_turned() || \
+                      shelf_view || s_shelf_want || coll_view ||   /* MY TANKS and VISITORS (rt/patches/0004): a page copied whole */ \
                       render_give_modal_step(&tank) != RENDER_GM_OFF || render_gift_up(&tank) || tank.tool == TOOL_BREED || \
                       render_overlay_tainted())
 
