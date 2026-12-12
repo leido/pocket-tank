@@ -15,7 +15,7 @@ index 545d729..8542378 100644
 -    for (; *s; s++, x += 6 * scale) {
 -        const uint8_t *g = glyph(*s);
 +    s = pt_i18n_tr(s);
-+    for (; *s; x += 6 * scale) {
++    for (; s && *s; x += 6 * scale) {
 +        unsigned cp; const int n = pt_i18n_next(s, &cp); s += n;
 +        const uint16_t *han = n > 1 ? pt_i18n_han(cp) : NULL;
 +        if (han) {                                  /* a hanzi: its 12 x 12 bitmap at 6 x scale (the whole pixels of its own, at 2x and 4x), 2 cells wide, set down the line's middle */

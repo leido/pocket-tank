@@ -107,6 +107,7 @@ static const uint16_t *pt_i18n_han(unsigned cp) {
 }
 /* the line's width in px: a hanzi's 8, any other glyph's 6, a scale each; nothing between the last and the edge */
 static int pt_i18n_w(const char *s, int scale) {
+    if (!s) return 0;
     s = pt_i18n_tr(s);
     int w = 0;
     while (*s) { unsigned cp; int n = pt_i18n_next(s, &cp); s += n; w += (n > 1 && pt_i18n_han(cp) ? 8 : 6) * scale; }
