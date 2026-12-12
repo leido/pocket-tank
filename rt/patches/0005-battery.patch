@@ -1,0 +1,56 @@
+diff --git a/sim/main.c b/sim/main.c
+index 7e01cbe..cded4af 100644
+--- a/sim/main.c
++++ b/sim/main.c
+@@ -4448,6 +4448,29 @@ static bool  battery_view = false;   /* the battery page (a click on the pill) *
+ static uint32_t battery_view_ms, bat_popup_ms;
+ #define BATTERY_VIEW_MS 30000
+ static int sim_bat_gauge(void) { return (int)(sim_bat_pct + 0.5f); }
++/* the Surface RT's own battery (rt/patches/0005): the kernel's gauge, read once a second. PT_BATTERY=0, or a machine
++ * with no such battery: the pretend cell above, as it was */
++static bool sim_bat_real = true;        /* until PT_BATTERY, or the first read, says otherwise */
++static bool sim_bat_asked, sim_bat_said;   /* (what it says goes to stderr: stdout is a pipe under systemd, and waits for its buffer) */
++static void sim_bat_read(void) {
++    if (!sim_bat_asked) { sim_bat_asked = true; const char *e = getenv("PT_BATTERY"); if (e && e[0] == '0' && !e[1]) sim_bat_real = false; }
++    if (!sim_bat_real) return;
++    FILE *f = fopen("/sys/class/power_supply/surface-rt-battery/capacity", "r");
++    int pct = -1;
++    if (f) { if (fscanf(f, "%d", &pct) != 1) pct = -1; fclose(f); }
++    if (pct < 0 || pct > 100) {                      /* no such gauge (another machine), or it went away: the pretend cell */
++        fprintf(stderr, "battery: no gauge under /sys/class/power_supply/surface-rt-battery - the pretend cell\n");
++        sim_bat_real = false; return;
++    }
++    int ac = 0;
++    if ((f = fopen("/sys/class/power_supply/surface-rt-ac-adapter/online", "r"))) { if (fscanf(f, "%d", &ac) != 1) ac = 0; fclose(f); }
++    char st[24] = ""; bool charging = false;
++    if ((f = fopen("/sys/class/power_supply/surface-rt-battery/status", "r"))) { if (fscanf(f, "%23s", st) == 1) charging = !strcmp(st, "Charging"); fclose(f); }
++    if (!sim_bat_said) { sim_bat_said = true;
++        fprintf(stderr, "battery: the Surface RT's own, from the kernel's gauge (first read %d%%, %s)\n", pct, !ac ? "on battery" : charging ? "charging" : "cable in"); }
++    sim_bat_pct = (float)pct;
++    sim_bat_state = !ac ? BAT_ON_BATTERY : charging ? BAT_CHARGING : pct >= 100 ? BAT_FULL : BAT_PLUGGED;   /* cable in, resting short of full */
++}
+ static bool sim_pill_up(void) {
+     return !milestones_view && !settings_view && !shop_view && !battery_view && !confirm_view && !setup_active() &&
+            ((ui_visible && selected_fish >= 0) || (!BAT_ON_POWER(sim_bat_state) && sim_bat_gauge() <= 10) ||
+@@ -5027,8 +5050,9 @@ static void frame_cb(void) {
+     adv_tick(dt);
+     tank_tick(&tank, dt, llm_active ? advisor_llm : advisor_rules);
+     {   /* the pretend cell, and the battery page's history fed once a second, as the device feeds it */
+-        if (sim_bat_state == BAT_ON_BATTERY) sim_bat_pct = fmaxf(0, sim_bat_pct - BAT_DRAIN_DEFAULT / 3600 * dt);
+-        else if (sim_bat_state == BAT_CHARGING && (sim_bat_pct += BAT_CHARGE_DEFAULT / 3600 * dt) >= 100) { sim_bat_pct = 100; sim_bat_state = BAT_FULL; }
++        sim_bat_read();
++        if (!sim_bat_real && sim_bat_state == BAT_ON_BATTERY) sim_bat_pct = fmaxf(0, sim_bat_pct - BAT_DRAIN_DEFAULT / 3600 * dt);
++        else if (!sim_bat_real && sim_bat_state == BAT_CHARGING && (sim_bat_pct += BAT_CHARGE_DEFAULT / 3600 * dt) >= 100) { sim_bat_pct = 100; sim_bat_state = BAT_FULL; }
+         static float acc; acc += dt;
+         if (acc >= 1) {
+             if (battery_tick(&sim_bat, clock_port_now_unix(), acc, sim_bat_gauge(), sim_bat_state) > 0) bat_popup_ms = now;
+@@ -27890,7 +27914,8 @@ int main(int argc, char **argv) {
+         if (k[SDL_SCANCODE_B] && !bdown) { notice_low_battery(); printf("low battery notice queued\n"); }
+         bdown = k[SDL_SCANCODE_B];
+         if (k[SDL_SCANCODE_P] && !pdown) {                    /* the cable, in or out (the pretend cell) */
+-            sim_bat_state = BAT_ON_POWER(sim_bat_state) ? BAT_ON_BATTERY : sim_bat_gauge() >= 100 ? BAT_FULL : BAT_CHARGING;
++            if (sim_bat_real) fprintf(stderr, "battery: the Surface RT's own (the kernel's gauge): P moves no cable\n");
++            else sim_bat_state = BAT_ON_POWER(sim_bat_state) ? BAT_ON_BATTERY : sim_bat_gauge() >= 100 ? BAT_FULL : BAT_CHARGING;
+             printf("battery: %s at %d%% (the pill shows; click it for the battery page)\n",
+                    sim_bat_state == BAT_ON_BATTERY ? "unplugged" : "cable in", sim_bat_gauge());
+         }

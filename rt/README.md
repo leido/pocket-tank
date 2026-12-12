@@ -14,6 +14,7 @@ Nothing under upstream's tree is edited. The changes live here:
 | `patches/0002-zh-CN.patch`, `pt_i18n.h`, `i18n/` | the glass in Chinese: every line through `text_w` / `draw_text`, looked up in `pt_i18n_dict.h` (whole lines, and the lines made at run time with a number or a name in them), hanzi from a 12 px bitmap font. `PT_LANG=en` is the English |
 | `patches/0003-zh-name.patch` | fish named in Chinese: three characters at most, picked from a pool of common ones (a byte a character in the name), and a button that offers a made name |
 | `patches/0004-tank-switcher.patch` | MY TANKS and the VISITORS page in the window, answered as the Tab5 firmware answers them (below) |
+| `patches/0005-battery.patch` | the Surface RT's own battery on the pill and the battery page: the kernel's gauge (`/sys/class/power_supply/surface-rt-battery`), read once a second. Upstream's simulator has a pretend cell that starts at 72%; `PT_BATTERY=0`, or a machine with no such battery, keeps it |
 | `tools/` | the dmabuf probe, the sampler, the preview hooks, `selftest-suite.sh` |
 | `device/` | what the device itself runs: the user service, the desktop entry, and the Win key's script (the tank starts or stops on it) |
 | `build.sh` | `host`, `cross`, `probe`, `stage`, `deploy`, `tools`, `check` |
@@ -62,7 +63,7 @@ it, the boot's order in the same process (`PT_SWITCHER_NORESTART`). The patch is
 and the switcher's two, on a HOME of their own. `rt/tools/selftest-suite.sh build/host-src/sim fishsim-tab5 build/suite`
 is upstream's own list for the Tab5 (`make TAB5=1 check`: 160 tests, the rest of its recipe
 and its controls; a quarter of an hour), one at a time and on past a failure, and writes
-`build/suite/summary.txt`. On e8f15d0 with the four patches 153 of the 160 pass. The seven
+`build/suite/summary.txt`. On e8f15d0 with the five patches 153 of the 160 pass. The seven
 that do not fail the same way without the switcher: they are what the port is.
 
 - `--selftest-touch-port` (25 lines) and `--selftest-crit-names` type English names on the letter wheel that 0003 replaces
