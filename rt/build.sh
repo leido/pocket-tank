@@ -120,10 +120,17 @@ probe)
         nice -n 19 $W/rt/toolchain/pt-cc -O2 -Wall -I$O -I$S/usr/include/libdrm -o $W/rt/build/dmabuf-probe $W/rt/tools/dmabuf-probe.c *-protocol.c -lwayland-client -lgbm -lEGL -lGLESv2'
     ;;
 check)
+    # upstream's own short list has --selftest-shop and --selftest-touch-port, which this port fails by what it is (rt/README.md,
+    # "The tests"); these pass and touch what the patches touch. On a HOME of its own: upstream's tests read and write
+    # ~/.cache/pocket-tank. (The whole of upstream's list: rt/tools/selftest-suite.sh.)
     cd build/host-src/sim
-    for t in --selftest --selftest-hunger --selftest-shop --selftest-touch-port --selftest-vicons --selftest-settings-nav; do
+    d=$(mktemp -d); export HOME=$d PT_SHELF_DIR=$d/shelf
+    for t in --selftest --selftest-hunger --selftest-vicons --selftest-bigshelf --selftest-bigshop --selftest-bigset --selftest-keeper-panes --selftest-shelf --selftest-tiles; do
         printf '%s: ' "$t"; PT_GFX=low nice -n 19 ./fishsim-tab5 "$t" 2>&1 | grep -c -E "^FAIL" | sed 's/^0$/ok/; s/^[1-9].*/FAILURES/'
     done
+    printf -- '--selftest-switcher: '; nice -n 19 ./fishsim-tab5 --selftest-switcher $d/sw 2>&1 | tail -1 | cut -c1-80           # rt/patches/0004: the swap's restart in the process
+    printf -- '--selftest-switcher, the real restart: '; PT_SWITCHER_TEST_EXEC=1 nice -n 19 ./fishsim-tab5 --selftest-switcher $d/sw 2>&1 | tail -1 | cut -c1-80
+    rm -rf $d
     ;;
 *) echo "usage: rt/build.sh host|cross|tools|probe|stage|deploy|check" >&2; exit 2 ;;
 esac
